@@ -8,7 +8,7 @@
                 <view class="ranking-motion-bar ranking-motion-first" :class="rankAnimationEntered ? '' : 'ranking-motion-pre'"></view>
                 <view class="ranking-motion-bar ranking-motion-third" :class="rankAnimationEntered ? '' : 'ranking-motion-pre'"></view>
             </view>
-            <text class="ranking-kicker">校园食堂 · 人气之选</text>
+            <text class="ranking-kicker">点滴食光 · 人气之选</text>
             <text class="ranking-title">排行榜</text>
             <view class="ranking-heading-row"><text class="ranking-selected">销量榜</text><text class="ranking-scope">累计已支付 · TOP 50</text></view>
         </view>

@@ -11,7 +11,7 @@
 			<view class="topbar-holder"></view>
 		</view>
 		<view class="intro">
-			<text class="intro-title" :class="entered ? '' : 'intro-title-pre'">加入校园食堂</text>
+			<text class="intro-title" :class="entered ? '' : 'intro-title-pre'">加入点滴食光</text>
 			<text class="intro-desc" :class="entered ? '' : 'intro-desc-pre'">注册后即可浏览档口菜单、下单并查看订单进度</text>
 		</view>
         <view v-if="registered" class="panel">

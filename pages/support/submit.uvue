@@ -42,7 +42,7 @@
                         <text v-else-if="ordersError.length > 0" class="account-error">{{ ordersError }}</text>
                         <view v-for="order in visibleOrders" :key="order.orderId" class="support-option" :class="selectedOrderId == order.orderId ? 'support-option-on' : ''" @click="() => { if (!(submitting || imageBusy)) selectOrder(order) }">
                             <view class="support-option-copy">
-                                <text class="support-option-title">{{ order.windowName.length > 0 ? order.windowName : '校园食堂' }}</text>
+                                <text class="support-option-title">{{ order.windowName.length > 0 ? order.windowName : '点滴食光' }}</text>
                                 <text class="support-option-meta">{{ order.orderNo.length > 0 ? '订单 ' + order.orderNo : '订单 ' + order.orderId }} · {{ formatTime(order.createdAt) }}</text>
                             </view>
                             <view class="support-option-right">

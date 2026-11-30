@@ -9,7 +9,7 @@
 			<view class="hero-shape hero-shape-2" :class="heroShapesEntered ? '' : 'hero-shape-2-pre'"></view>
 			<view class="hero-body">
 				<view class="hero-top" :class="entered ? '' : 'hero-top-pre'">
-					<text class="hero-brand">校园食堂</text>
+					<text class="hero-brand">点滴食光</text>
 					<!-- 餐厅筛选入口：只占一个胶囊，点开后所有食堂在底部面板纵向排列，数量再多也不必横向滑动 -->
 					<view
 						v-if="roleCode == 'CUSTOMER' && restaurants.length > 0"

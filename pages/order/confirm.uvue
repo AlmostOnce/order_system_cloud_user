@@ -8,7 +8,7 @@
             <text class="account-title">确认订单</text></view>
         <scroll-view class="account-scroll" direction="vertical" :refresher-enabled="!pending && !submitting && createdOrderId == 0 && !couponLoading && (refreshing || !loading)" :refresher-triggered="refreshing" refresher-background="#FDF6F0" @refresherrefresh="refreshPage" refresher-default-style="none" :refresher-threshold="72">
 <view class="account-content vapor-account-secondary--account-content">
-            <view class="account-banner"><view class="banner-copy"><text class="banner-kicker">校园食堂 · 到店取餐</text><text class="banner-title">确认这一餐</text><text class="banner-note">核对菜品与数量，提交后前往支付。</text></view></view>
+            <view class="account-banner"><view class="banner-copy"><text class="banner-kicker">点滴食光 · 到店取餐</text><text class="banner-title">确认这一餐</text><text class="banner-note">核对菜品与数量，提交后前往支付。</text></view></view>
             <view v-if="loading" class="account-card vapor-account-secondary--account-card"><text class="account-muted">正在核对购物车…</text></view>
             <view v-if="items.length > 0" class="account-card vapor-account-secondary--account-card">
                 <text class="account-heading">{{ windowName.length > 0 ? windowName : '店铺名称暂不可用' }}</text>

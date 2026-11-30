@@ -3,7 +3,7 @@
 		<view class="mine-status" :style="'height:' + statusBarHeight + 'px'"></view>
         <scroll-view class="account-scroll" direction="vertical" :refresher-enabled="!signingOut && (refreshing || (!profileLoading && !balanceLoading))" :refresher-triggered="refreshing" refresher-background="#FDF6F0" @refresherrefresh="refreshPage" refresher-default-style="none" :refresher-threshold="72">
 			<view class="mine-hero">
-				<text class="mine-eyebrow">校园食堂 · 账户中心</text>
+				<text class="mine-eyebrow">点滴食光 · 账户中心</text>
 				<text class="mine-title">我的</text>
 			</view>
 			<view class="mine-content">

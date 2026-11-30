@@ -112,7 +112,7 @@
 				</view>
 				<button class="forgot-password-action forgot-password-label button-text button-text-44" :disabled="submitting" @click="openPasswordRecovery">忘记密码？</button>
 			</view>
-			<text class="options-hint">登录即表示同意校园食堂服务条款</text>
+			<text class="options-hint">登录即表示同意点滴食光服务条款</text>
 			<!-- 按钮不单独做入场：卡片整体淡入时已带着它一起出现，此处只负责按压反馈 -->
 			<view
 				class="submit"
@@ -148,7 +148,7 @@ import { fetchCaptcha } from '../../api/auth.uts';
 import { HttpResult } from '../../common/http.uts';
 
 // 品牌主标题按字拆分，便于逐字错峰入场（直接写死，避免运行时切分字符串）。
-const initialTitleChars: string[] = ['校', '园', '食', '堂'];
+const initialTitleChars: string[] = ['点', '滴', '食', '光'];
 const state = reactive({
     // 状态栏高度（px），用于顶部占位，避免内容被系统状态栏遮挡。
     statusBarHeight: 0,
