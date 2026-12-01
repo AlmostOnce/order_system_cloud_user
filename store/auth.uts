@@ -169,14 +169,24 @@ export function login(account: string, password: string, captchaId: string, capt
  * @param password 密码
  * @return 注册结果及系统分配的用户号
  */
-export type RegistrationResult = { ok: boolean, message: string, userNo: string }
+export type RegistrationResult = {
+    ok: boolean
+    message: string
+    userNo: string
+    /**
+     * 失败时的业务码，如 `USER_409_10`（昵称被占用）、`USER_409_11`（邮箱被占用）。
+     *
+     * 注册页据此把错误定位到对应输入框；其它失败读 message 即可。
+     */
+    code: string
+}
 export function register(username: string, email: string, password: string, emailVerificationToken: string): Promise<RegistrationResult> {
     return registerApi(username, email.trim().toLowerCase(), password, emailVerificationToken).then((result: HttpResult): RegistrationResult => {
-        if (!result.ok) return { ok: false, message: result.message, userNo: '' }
+        if (!result.ok) return { ok: false, message: result.message, userNo: '', code: result.code }
         const payload = result.data == null ? null : jsonObject(result.data, 'data')
         const userNo = payload == null ? '' : (jsonString(payload, 'userNo') ?? '')
         setRememberedAccount(userNo.length > 0 ? userNo : email.trim().toLowerCase())
-        return { ok: true, message: '', userNo: userNo }
+        return { ok: true, message: '', userNo: userNo, code: '' }
     })
 }
 

@@ -93,13 +93,20 @@ export type CartResult = {
 /**
  * 购物车写操作结果。
  *
- * 增删改接口没有业务数据返回，这里只保留成败与提示，便于页面直接使用。
+ * 增删改接口没有业务数据返回，这里只保留成败、提示与业务码，便于页面直接使用。
  */
 export type CartActionResult = {
 	/** 是否写入成功。 */
 	ok: boolean
 	/** 失败时的提示文案。 */
 	message: string
+	/**
+	 * 失败时的业务码，如 `CART_409_01`；成功或传输层失败时为空串。
+	 *
+	 * 加购失败的四种原因（规格失效 / 窗口停业 / 菜品下架 / 已达上限）
+	 * 需要不同的引导动作，页面按它分支，提示文案仍读 message。
+	 */
+	code: string
 }
 
 /**
@@ -230,8 +237,12 @@ function parseCart(envelope: UTSJSONObject): CartData | null {
  * @return 写操作结果
  */
 function toActionResult(result: HttpResult): CartActionResult {
-	// 成功时无需提示，失败时原样透传后端文案。
-	const action: CartActionResult = { ok: result.ok, message: result.ok ? '' : result.message }
+	// 成功时无需提示与业务码；失败时原样透传后端文案与业务码。
+	const action: CartActionResult = {
+		ok: result.ok,
+		message: result.ok ? '' : result.message,
+		code: result.ok ? '' : result.code
+	}
 	// 返回转换后的结果。
 	return action
 }
