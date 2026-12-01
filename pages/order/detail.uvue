@@ -514,6 +514,15 @@ function pay() {
         refresh();
         state.errorText = state.paymentUncertain ? message : '';
         if (message.length > 0) toast(message);
+        // 支付期限已过：再让他输一次密码只会再失败一次，直接收起支付面板。
+        if (!success && !state.paymentUncertain && result.code == 'ORDER_409_03') {
+            closePayment();
+            return;
+        }
+        // 余额不足与未设支付密码是学生能自行解决的原因：提示后直接带到对应页面。
+        // 只靠文案「账户余额不足」学生不知道去哪充值，这是错误码透传后最直接的收益。
+        if (!success && !state.paymentUncertain && result.code == 'USER_409_01') { openRecharge(); return }
+        if (!success && !state.paymentUncertain && result.code == 'USER_409_02') { openPassword(); return }
     });
 }
 
@@ -527,6 +536,9 @@ function cancel() {
         state.cancelConfirm = false;
         if (!result.ok) {
             toast(result.message);
+            // 订单已被支付或已被超时任务推进时，页面上的「待支付」已经过期。
+            // 不刷新的话学生会对着旧状态反复点取消，见到的永远是同一句拒绝。
+            if (result.code == 'ORDER_409_01' || result.code == 'ORDER_409_02') refresh();
             return;
         }
         refresh();

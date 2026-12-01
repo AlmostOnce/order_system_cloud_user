@@ -195,6 +195,11 @@ async function submit(): Promise<void> {
             }
             if (saved != null && saved.productId == s.productId) { s.saved = saved; s.selected = false; s.pending = false; uni.removeStorageSync(storageKey); published++; continue }
             if ([400,403,404,409,422].includes(result.statusCode)) { s.pending = false; uni.removeStorageSync(storageKey) }
+            // 已评价、订单未完成、内容已变化都属于确定性拒绝：toast 一闪而过，
+            // 学生看不出「再点一次也没用」。把原因留在页面上，配合 ready=false 收起提交入口。
+            if (result.code == 'COMMENT_409_01' || result.code == 'COMMENT_409_02' || result.code == 'COMMENT_409_04') {
+                state.errorText = result.message
+            }
             if (result.statusCode == 409) state.ready = false
             toast('“' + s.name + '”：' + (result.message.length > 0 ? result.message : '提交结果待确认，请重试'))
             break

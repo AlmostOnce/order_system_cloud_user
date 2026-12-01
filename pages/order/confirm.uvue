@@ -312,7 +312,21 @@ function submit() {
         const order = data == null ? null : parseOrder(data);
         if (order == null) {
             state.errorText = result.message.length > 0 ? result.message : '订单结果待确认，请重试';
-            toast(state.errorText);
+            // 库存与优惠券是下单最常见的两类失败，都必须回上一步改选择：
+            // 停在本页反复点「提交订单」只会拿到同一个码。
+            if (result.code == 'STOCK_409_01') {
+                toast('所选菜品库存不足，请返回购物车调整数量后再下单');
+            } else {
+                if (result.code == 'COUPON_409_03' || result.code == 'COUPON_409_04'
+                        || result.code == 'COUPON_409_05' || result.code == 'COUPON_409_06'
+                        || result.code == 'COUPON_409_07') {
+                    // 券已失效、过期或不适用于本单：清掉当前选择并重新拉取可用券，展开选择器让学生换一张。
+                    clearCoupon();
+                    state.couponPickerOpen = true;
+                    loadAvailableCoupons();
+                }
+                toast(state.errorText);
+            }
             // 5xx、超时、异常响应与幂等键冲突保留原始请求，避免创建第二笔。
             if (!result.ok && (result.statusCode == 400 || result.statusCode == 403 || result.statusCode == 404 || result.statusCode == 422 || (result.statusCode == 409 && result.message.indexOf('Idempotency-Key') < 0))) {
                 state.errorText = '';

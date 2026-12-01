@@ -246,12 +246,18 @@ function claim(coupon: CustomerCoupon) {
             loadCoupons()
             return
         }
-        if (result.statusCode == 409) {
-            // 后端409代表本人已领过；切到可使用标签并刷新，避免用户停留在同一张可领取卡片反复冲突。
+        if (result.code == 'COUPON_409_01') {
+            // 本人已领过：切到可使用标签并刷新，避免用户停留在同一张可领取卡片反复冲突。
             state.activeTab = 'AVAILABLE'
             state.coupons = []
             state.errorText = ''
             toast('你已领取过这张优惠券，已为你打开可使用券')
+            loadCoupons()
+            return
+        }
+        if (result.code == 'COUPON_409_02' || result.code == 'COUPON_409_08') {
+            // 已领完 / 不在领取期：刷新列表让剩余数量与按钮状态跟上，重试同一张券没有意义。
+            toast(result.message.length > 0 ? result.message : '这张优惠券当前不可领取')
             loadCoupons()
             return
         }

@@ -1224,7 +1224,7 @@ function confirmSpecifications() {
 	addToCart(state.windowId, product.productId, 1, optionIds).then((result: CartActionResult) => {
 		state.mutating = false;
 		if (!result.ok) {
-			toast(result.message);
+			handleCartFailure(result);
 			return;
 		}
 		closeSpecificationPicker();
@@ -1302,6 +1302,45 @@ function decrease(product: MenuProduct) {
     decreaseById(product.productId, quantityOf(product.productId));
 }
 
+/**
+ * 按业务码收尾一次加购或改数量的失败。
+ *
+ * <p>后端已经把「窗口、菜品或所选规格不存在、已停用或不可售」拆成三个码，
+ * 前端必须跟着做不同动作，否则学生看到同一句话只能反复点同一个加减号：
+ * 规格失效要重新选规格、窗口停业要切到休息态、菜品下架要刷新菜单。</p>
+ *
+ * @param result 写操作结果，含业务码
+ */
+function handleCartFailure(result: CartActionResult) {
+	// 先把后端文案提示出来，任何分支下学生都知道发生了什么。
+	toast(result.message);
+	if (result.code == 'CART_409_01') {
+		// 规格已被改动：收起旧弹层并重拉菜单，避免拿过期选项再撞一次。
+		closeSpecificationPicker();
+		loadMenu();
+		return;
+	}
+	if (result.code == 'CART_409_02') {
+		// 窗口已停业：切到页面已有的休息态，页头横幅与按钮文案会一起变。
+		state.windowOpen = false;
+		return;
+	}
+	if (result.code == 'CART_409_03') {
+		// 菜品下架：刷新菜单让这道菜的入口消失，而不是留着一个点不动的按钮。
+		loadMenu();
+		return;
+	}
+	if (result.code == 'CART_404_01') {
+		// 该行已被并发删除（例如另一端完成了结算清理），同步购物车。
+		loadCart();
+		return;
+	}
+	if (result.code == 'CART_409_04' || result.code == 'CART_409_05') {
+		// 种类或数量触顶：购物车才是权威，重拉一次把数量拉回真实值。
+		loadCart();
+	}
+}
+
 function increaseItem(item: CartItem) {
 	if (!state.windowOpen) {
 		toast('该档口当前休息中，暂不可下单');
@@ -1315,7 +1354,7 @@ function increaseItem(item: CartItem) {
 	state.mutating = true;
 	setCartItemQuantity(state.windowId, item.productId, item.quantity + 1, item.selectionKey).then((result: CartActionResult) => {
 		state.mutating = false;
-		if (!result.ok) { toast(result.message); return; }
+		if (!result.ok) { handleCartFailure(result); return; }
 		loadCart();
 	});
 }
@@ -1328,7 +1367,7 @@ function decreaseItem(item: CartItem) {
 		: setCartItemQuantity(state.windowId, item.productId, item.quantity - 1, item.selectionKey);
 	request.then((result: CartActionResult) => {
 		state.mutating = false;
-		if (!result.ok) { toast(result.message); return; }
+		if (!result.ok) { handleCartFailure(result); return; }
 		loadCart();
 	});
 }
@@ -1339,7 +1378,7 @@ function removeUnavailableItem(item: CartItem) {
 	state.mutating = true;
 	removeCartItem(state.windowId, item.productId, item.selectionKey).then((result: CartActionResult) => {
 		state.mutating = false;
-		if (!result.ok) { toast(result.message); return; }
+		if (!result.ok) { handleCartFailure(result); return; }
 		loadCart();
 	});
 }
@@ -1362,10 +1401,7 @@ function increaseById(productId: number, current: number) {
         // 首次加入：新增接口默认勾选，可直接结算。
         addToCart(state.windowId, productId, 1).then((result: CartActionResult) => {
             state.mutating = false;
-            if (!result.ok) {
-                toast(result.message);
-                return;
-            }
+            if (!result.ok) { handleCartFailure(result); return; }
             loadCart();
         });
         return;
@@ -1373,10 +1409,7 @@ function increaseById(productId: number, current: number) {
     // 已有条目：直接设置为「当前数量 + 1」。
     setCartItemQuantity(state.windowId, productId, current + 1).then((result: CartActionResult) => {
         state.mutating = false;
-        if (!result.ok) {
-            toast(result.message);
-            return;
-        }
+        if (!result.ok) { handleCartFailure(result); return; }
         loadCart();
     });
 }
@@ -1395,10 +1428,7 @@ function decreaseById(productId: number, current: number) {
         // 最后一份：删除条目。
         removeCartItem(state.windowId, productId).then((result: CartActionResult) => {
             state.mutating = false;
-            if (!result.ok) {
-                toast(result.message);
-                return;
-            }
+            if (!result.ok) { handleCartFailure(result); return; }
             loadCart();
         });
         return;
@@ -1406,10 +1436,7 @@ function decreaseById(productId: number, current: number) {
     // 仍有多份：把目标数量设为当前数量减一。
     setCartItemQuantity(state.windowId, productId, current - 1).then((result: CartActionResult) => {
         state.mutating = false;
-        if (!result.ok) {
-            toast(result.message);
-            return;
-        }
+        if (!result.ok) { handleCartFailure(result); return; }
         loadCart();
     });
 }
@@ -1496,10 +1523,7 @@ function clearCart() {
     state.mutating = true;
     clearCartWindow(state.windowId).then((result: CartActionResult) => {
         state.mutating = false;
-        if (!result.ok) {
-            toast(result.message);
-            return;
-        }
+        if (!result.ok) { handleCartFailure(result); return; }
         // 清空后先收起面板，再同步购物车状态。
         closeCartPanel();
         loadCart();

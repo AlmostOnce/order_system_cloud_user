@@ -258,8 +258,20 @@ function submit() {
         if (version != pageVersion) return;
         // 请求结束，无论成败都先解除忙碌态。
         state.submitting = false;
-        // 有错误提示说明注册失败（如昵称或邮箱已占用），toast 后结束。
+        // 注册失败：昵称与邮箱被占用由后端拆成两个码，这里把错误落到对应输入框。
         if (!result.ok) {
+            if (result.code == 'USER_409_10') {
+                // 昵称可改，直接高亮昵称输入框，学生只需换一个昵称。
+                state.usernameError = result.message;
+                state.focusedField = 'username';
+                return;
+            }
+            if (result.code == 'USER_409_11') {
+                // 邮箱在本页是锁定值（来自前置邮箱验证），改不了；
+                // 提示落在邮箱下方，动作由「重新验证邮箱」按钮承担。
+                state.emailError = result.message;
+                return;
+            }
             toast(result.message);
             return;
         }

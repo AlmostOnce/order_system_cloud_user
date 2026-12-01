@@ -405,6 +405,8 @@ async function submit(): Promise<void> {
             const updated = raw == null ? null : parseDiscussion(raw)
             if (updated == null) {
                 state.composeError = result.message.length > 0 ? result.message : '评论保存失败，请稍后重试'
+                // 内容已被别处改动或目标已删除：原版本号再也对不上，重试只会再撞一次，直接重载最新楼层。
+                if (result.code == 'COMMENT_409_04' || result.code == 'COMMENT_404_01') loadFloors(true)
                 return
             }
             applyUpdate(updated)
@@ -421,6 +423,11 @@ async function submit(): Promise<void> {
         const created = raw == null ? null : parseDiscussion(raw)
         if (created == null) {
             state.composeError = result.message.length > 0 ? result.message : '评论发布失败，请稍后重试'
+            // 目标已不可回复或已被删除：收起回复对象，避免学生对着一个关掉的目标反复提交。
+            if (result.code == 'COMMENT_409_03' || result.code == 'COMMENT_404_01') {
+                state.replyTo = null
+                loadFloors(true)
+            }
             return
         }
         if (created.depth == 1) insertFloor(created)
