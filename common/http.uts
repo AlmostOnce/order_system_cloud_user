@@ -13,6 +13,8 @@ import { jsonObject, jsonString, parseJsonObject } from './json.uts'
 import { API_BASE_URL, API_TIMEOUT, SUCCESS_CODE } from './config.uts'
 // 导入本地凭据读写：发请求时注入令牌、续期成功后落盘新令牌、会话失效时清空。
 import { getAccessToken, getRefreshToken, saveTokens, clearTokens, getSessionVersion, isSessionClosing } from './storage.uts'
+// 导入会话结束原因的传递通道：本层只负责记录，提示由登录页在渲染后展示。
+import { setSessionEndReason } from './session-end.uts'
 
 /**
  * 请求结果。
@@ -395,10 +397,12 @@ function sendWithRefresh(
 			// 鉴权失败时先尝试续期：成功则带新令牌重试，失败则判定会话失效。
 			refreshSession().then((refreshed: boolean) => {
                 if (sessionVersion != getSessionVersion()) { resolve(failureResult('登录会话已结束', 401)); return }
-				// 续期失败（无刷新令牌、已过期或被消费）：清凭据回登录页，返回原始 401。
+				// 续期失败（无刷新令牌、已过期或被消费）：清凭据、记录失效原因后回登录页。
 				if (!refreshed) {
-					handleSessionExpired()
-					resolve(result)
+					// 会话已结束，把准确原因同时返回给调用方：原始 401 可能是资源服务的
+					// 通用文案（如「登录密码已重置」），直接交给页面会提示出错误的原因。
+					const endedMessage = handleSessionExpired(lastRefreshFailureMessage)
+					resolve(failureResult(endedMessage, 401))
 					return
 				}
 				// 续期成功：带着新访问令牌重试一次原请求，allowRefresh 置 false 防止无限循环。
@@ -410,9 +414,19 @@ function sendWithRefresh(
 	})
 }
 
-/** 进行中的刷新请求；非空表示已有请求在续期，其它 401 请求复用它而不重复刷新。 */
+/** 发送一次请求后进行中的刷新请求；非空表示已有请求在续期，其它 401 请求复用它而不重复刷新。 */
 let refreshingPromise: Promise<boolean> | null = null
 let refreshingVersion = -1
+
+/**
+ * 最近一次令牌刷新失败的后端文案。
+ *
+ * 被管理员强制下线时刷新接口返回「您的账号已被管理员强制下线，请重新登录」，
+ * 会话失效时把它作为登录页提示文案；空串表示拿不到具体原因，用通用文案兜底。
+ */
+let lastRefreshFailureMessage = ''
+/** 上次处理会话失效的时间戳；同一会话并发多个 401 同时失效时只提示并跳转一次。 */
+let lastExpiredHandledAt = 0
 
 /**
  * 单飞刷新令牌：并发多个 401 只发起一次刷新，其余请求等待同一结果。
@@ -455,6 +469,7 @@ function performRefresh(): Promise<boolean> {
 		const refreshToken = getRefreshToken()
 		// 没有刷新令牌（未登录或已登出）时直接判定刷新失败，不请求后端。
 		if (refreshToken.length == 0) {
+			lastRefreshFailureMessage = ''
 			resolve(false)
 			return
 		}
@@ -473,8 +488,10 @@ function performRefresh(): Promise<boolean> {
                 }
                 resolve(false); return
             }
-			// 刷新请求本身失败（如旧令牌已被消费）时判定刷新失败。
+			// 刷新请求本身失败：记下后端给的具体原因（被踢下线/密码重置/注销冷静期等），
+			// 供会话失效时交给登录页提示。
 			if (!result.ok) {
+				lastRefreshFailureMessage = result.message
 				resolve(false)
 				return
 			}
@@ -483,6 +500,7 @@ function performRefresh(): Promise<boolean> {
 			const envelope = result.data
 			// 响应体缺失属于异常响应，按失败处理。
 			if (envelope == null) {
+				lastRefreshFailureMessage = ''
 				resolve(false)
 				return
 			}
@@ -491,6 +509,7 @@ function performRefresh(): Promise<boolean> {
 			const rawPayload = jsonObject(envelope, 'data')
 			// 缺 data 时无法取出令牌，按失败处理。
 			if (rawPayload == null) {
+				lastRefreshFailureMessage = ''
 				resolve(false)
 				return
 			}
@@ -503,12 +522,15 @@ function performRefresh(): Promise<boolean> {
 			const newRefreshToken = jsonString(payload, 'refreshToken') ?? ''
 			// 任一令牌缺失都说明响应不完整，按失败处理且不落盘。
 			if (accessToken.length == 0 || newRefreshToken.length == 0) {
+				lastRefreshFailureMessage = ''
 				resolve(false)
 				return
 			}
 
 			// 轮换后的新双令牌必须立刻落盘，后续重试才会带上新的访问令牌。
 			saveTokens(accessToken, newRefreshToken)
+			// 刷新成功即清除失效原因：下次失效时不应再展示上一次的旧文案。
+			lastRefreshFailureMessage = ''
 			// 告知调用方刷新成功，可以带新令牌重试原请求。
 			resolve(true)
 		})
@@ -516,13 +538,33 @@ function performRefresh(): Promise<boolean> {
 }
 
 /**
- * 处理会话失效：清空本地凭据并回到登录页。
+ * 处理会话失效：清空本地凭据、记录失效原因并回到登录页。
+ *
+ * 这里刻意不直接 toast：紧随其后的 reLaunch 会销毁当前页面，页面级提示
+ * 会随页面一起消失，用户只会看到「突然回到登录页」。改为把文案交给登录页
+ * （见 common/session-end.uts），由登录页在自身渲染完成后提示。
+ *
+ * @param reason 刷新接口给出的具体原因（如「您的账号已被管理员强制下线，请重新登录」），
+ * 空串时用通用文案兜底
+ * @return 实际展示给用户的文案，调用方据此返回一致的失败结果
  */
-function handleSessionExpired(): void {
+function handleSessionExpired(reason: string): string {
+	// 同一会话里并发多个请求同时 401 时会一起走到这里：4 秒内的重复失效
+	// 只处理一次，避免 reLaunch 反复执行、原因被后来的并发请求覆盖。
+	const now = Date.now()
+	const duplicated = now - lastExpiredHandledAt < 4000
+	lastExpiredHandledAt = now
 	// 清空双令牌，避免残留的失效凭据被后续请求继续携带。
 	clearTokens()
+	// 被踢下线时后端能给出准确原因，优先透传后端文案。
+	const title = reason.length > 0 ? reason : '登录状态已失效，请重新登录'
+	// 重复失效时首个请求已完成跳转，新的文案不应覆盖已送达登录页的提示。
+	if (duplicated) return title
+	// 先记录原因再跳转：登录页 onLoad 会取出该文案并提示。
+	setSessionEndReason(title)
 	// 用 reLaunch 重置页面栈，防止用户用返回键退回需要登录的页面。
 	uni.reLaunch({ url: '/pages/login/login' })
+	return title
 }
 
 /**

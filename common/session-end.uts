@@ -1,0 +1,36 @@
+/**
+ * 会话结束原因的一次性传递通道。
+ *
+ * 使用场景：访问令牌失效且刷新也失败时（例如被管理员强制下线、密码被重置），
+ * http 层必须马上把用户送回登录页。若这时还在原页面弹 toast，紧接着的
+ * reLaunch 会销毁该页面，提示跟着消失，用户只看到「被踢回登录页」却不知道原因。
+ *
+ * 因此改为：http 层只记录一条待展示文案，由登录页在自身渲染完成后取出并提示，
+ * 提示必然落在仍然存活的页面上。原因只保存在内存里——进程重启后重新登录即可，
+ * 没有必要把失效原因长期落盘。
+ */
+
+/** 待登录页展示的会话结束原因；空串表示没有待展示的提示。 */
+let pendingReason: string = ''
+
+/**
+ * 记录会话结束原因，覆盖上一次尚未被消费的值。
+ *
+ * @param reason 可直接展示给用户的文案，如「您的账号已被管理员强制下线，请重新登录」
+ */
+export function setSessionEndReason(reason: string): void {
+	pendingReason = reason
+}
+
+/**
+ * 取出并清空会话结束原因。
+ *
+ * 取出即清空，保证同一条原因只会被提示一次，登录页反复进入不会重复弹出旧文案。
+ *
+ * @return 待展示文案；没有时返回空串，调用方据此决定是否提示
+ */
+export function takeSessionEndReason(): string {
+	const reason = pendingReason
+	pendingReason = ''
+	return reason
+}

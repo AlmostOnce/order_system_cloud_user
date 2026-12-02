@@ -140,6 +140,8 @@ import { jsonObject, jsonString } from '../../common/json.uts';
 import { getRememberedAccount } from '../../common/storage.uts';
 // 导入轻量提示：普通提示与成功提示。
 import { toastSuccess, toast } from '../../common/feedback.uts';
+// 导入会话结束原因通道：被强制下线等会话失效的原因由接口层记录，登录页负责提示。
+import { takeSessionEndReason } from '../../common/session-end.uts';
 // 导入登录态：登录动作与是否已登录判断。
 import { login as doLogin, LoginResult, isLoggedIn } from '../../store/auth.uts';
 // 导入验证码接口：登录前必须先取到一次有效的图片验证码。
@@ -339,6 +341,13 @@ onLoad(() => {
     if (isLoggedIn()) {
         uni.switchTab({ url: '/pages/home/home' });
         return;
+    }
+    // 会话是被接口层判定失效（如被管理员强制下线、刷新令牌过期）送回来的：
+    // 取出事先记录的原因并提示，用户才知道自己为什么回到了登录页。
+    // 延迟到页面开始渲染后再弹，避免平台尚未挂载页面导致提示丢失；文案较长，展示 3 秒。
+    const endedReason = takeSessionEndReason();
+    if (endedReason.length > 0) {
+        setTimeout(() => { toast(endedReason, 3000); }, 350);
     }
     // 回填上次记住的账号，密码一律不落盘，需用户重新输入。
     const remembered = getRememberedAccount();

@@ -11,16 +11,17 @@
  * 且与「暖食」主题的视觉语言不一致。
  *
  * @param title 提示文案
+ * @param duration 展示时长（毫秒）；默认 2000，较长的说明文案（如被强制下线的原因）可显式加长
  */
-export function toast(title: string): void {
-	// 调用系统轻提示：无图标文本样式，2 秒后自动消失。
+export function toast(title: string, duration: number = 2000): void {
+	// 调用系统轻提示：无图标文本样式，默认 2 秒后自动消失。
 	uni.showToast({
 		// 提示文案由调用方传入，本层不做加工。
 		title: title,
 		// 使用 none 图标：部分平台上 success/loading 图标样式不可控。
 		icon: 'none',
-		// 展示时长固定 2 秒，保证文案能被看完又不至于滞留。
-		duration: 2000
+		// 展示时长采用调用方指定的值，保证长文案也能被看完。
+		duration: duration
 	})
 }
 
