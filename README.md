@@ -6,7 +6,7 @@
 - 运行目标：Web 浏览器预览、Android 真机（主力）
 - 管理端边界：本仓库**只承载学生功能**。店主、餐厅经理、总经理、系统管理员等角色的页面与操作在独立的 Vue 管理端仓库，不在本工程内实现（见 [AGENTS.md](AGENTS.md)）
 
-> 本文档面向开发与联调。界面与交互的详细约定见 [DESIGN.md](DESIGN.md)、[UX-CONTRACT.md](UX-CONTRACT.md)；评价模块见 [COMMENT_INTEGRATION.md](COMMENT_INTEGRATION.md)；蒸汽模式迁移记录见 [VAPOR_MIGRATION.md](VAPOR_MIGRATION.md)。
+> 本文档面向开发与联调。界面与交互的详细约定见 [DESIGN.md](DESIGN.md)、[UX-CONTRACT.md](UX-CONTRACT.md)；评价模块见 [COMMENT_INTEGRATION.md](docs/integrations/comment/COMMENT_INTEGRATION.md)；蒸汽模式迁移记录见 [VAPOR_MIGRATION.md](docs/migrations/vapor/VAPOR_MIGRATION.md)。
 
 ---
 
