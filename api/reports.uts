@@ -1,0 +1,23 @@
+import { httpPost, HttpResult } from '../common/http.uts'
+
+/**
+ * 内容举报提交接口。
+ *
+ * 学生端只提交评论、头像、昵称三类公开内容；targetId 用于按对象去重和累计，
+ * targetContent 是举报人当时看到的内容快照，管理员据此受理，即使原文后来被编辑或撤回也不会丢失。
+ */
+export function submitReport(
+    targetType: string,
+    targetId: string,
+    reportType: string,
+    targetContent: string,
+    reason: string
+): Promise<HttpResult> {
+    return httpPost('/users/me/reports', {
+        targetType: targetType,
+        targetId: targetId,
+        reportType: reportType,
+        targetContent: targetContent,
+        reason: reason
+    }, true)
+}

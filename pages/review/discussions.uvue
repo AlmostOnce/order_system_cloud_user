@@ -43,10 +43,12 @@
                     <!-- 楼层列表：顶层评论按时间倒序，楼层内回复按时间正序。 -->
                     <view v-for="floor in floors" :key="floor.root.discussionId" class="account-card vapor-account-secondary--account-card discussion-floor">
                         <view class="discussion-author">
-                            <view class="discussion-avatar"><business-image :src="floor.root.authorAvatarUrl" kind="avatar"></business-image></view>
+                            <view v-if="floor.root.authorAvatarUrl.length > 0 && !floor.root.mine" class="discussion-avatar report-inline-trigger" @click="startReport('AVATAR', floor.root.authorAvatarUrl, floor.root.authorAvatarUrl, floor.root.authorName + ' 的头像')"><business-image :src="floor.root.authorAvatarUrl" kind="avatar"></business-image></view>
+                            <view v-else class="discussion-avatar"><business-image :src="floor.root.authorAvatarUrl" kind="avatar"></business-image></view>
                             <view class="discussion-author-copy">
                                 <view class="discussion-author-line">
-                                    <text class="discussion-author-name" :max-lines="1">{{ floor.root.authorName }}</text>
+                                    <text v-if="!floor.root.mine" class="discussion-author-name report-inline-trigger" :max-lines="1" @click="startReport('NICKNAME', floor.root.authorName, floor.root.authorName, floor.root.authorName + ' 的昵称')">{{ floor.root.authorName }}</text>
+                                    <text v-else class="discussion-author-name" :max-lines="1">{{ floor.root.authorName }}</text>
                                     <text v-if="floor.root.official" class="discussion-official">商家</text>
                                 </view>
                                 <text class="discussion-date">{{ formatDate(floor.root.createdAt) }}{{ floor.root.updatedAt != null ? ' · 已编辑' : '' }}</text>
@@ -57,13 +59,15 @@
                             <view class="discussion-action" @click="startReply(floor.root)"><text class="discussion-action-text">回复</text></view>
                             <view v-if="floor.root.mine" class="discussion-action" @click="startEdit(floor.root)"><text class="discussion-action-text">编辑</text></view>
                             <view v-if="floor.root.mine" class="discussion-action" @click="askRevoke(floor.root)"><text class="discussion-action-danger">撤回</text></view>
+                            <view v-if="!floor.root.mine" class="discussion-action" @click="startReport('COMMENT', floor.root.discussionId, floor.root.content, '评论')"><text class="discussion-action-text">举报</text></view>
                         </view>
 
                         <!-- 楼层回复：预览最多三条，完整对话按需分页加载，不在首屏一次拉完。 -->
                         <view v-if="floor.replies.length > 0 || floor.root.replyCount > 0" class="discussion-replies">
                             <view v-for="reply in floor.replies" :key="reply.discussionId" class="discussion-reply">
                                 <view class="discussion-reply-head">
-                                    <text class="discussion-reply-name" :max-lines="1">{{ reply.authorName }}</text>
+                                    <text v-if="!reply.mine" class="discussion-reply-name report-inline-trigger" :max-lines="1" @click="startReport('NICKNAME', reply.authorName, reply.authorName, reply.authorName + ' 的昵称')">{{ reply.authorName }}</text>
+                                    <text v-else class="discussion-reply-name" :max-lines="1">{{ reply.authorName }}</text>
                                     <text v-if="reply.official" class="discussion-official">商家</text>
                                     <text class="discussion-reply-date">{{ formatDate(reply.createdAt) }}</text>
                                 </view>
@@ -75,6 +79,7 @@
                                     <view class="discussion-action" @click="startReply(reply)"><text class="discussion-action-text">回复</text></view>
                                     <view v-if="reply.mine" class="discussion-action" @click="startEdit(reply)"><text class="discussion-action-text">编辑</text></view>
                                     <view v-if="reply.mine" class="discussion-action" @click="askRevoke(reply)"><text class="discussion-action-danger">撤回</text></view>
+                                    <view v-if="!reply.mine" class="discussion-action" @click="startReport('COMMENT', reply.discussionId, reply.content, '回复')"><text class="discussion-action-text">举报</text></view>
                                 </view>
                             </view>
                             <view v-if="showRepliesAction(floor)" class="discussion-more" @click="toggleReplies(floor)">
@@ -99,6 +104,15 @@
 
         <!-- 撤回不可逆，统一走二次确认；屏蔽与撤回的权限差异由服务端再次校验。 -->
         <confirm-dialog v-if="revoking != null" title="撤回这条评论？" message="撤回后其他同学将不再看到这条评论，记录仍会保留用于追溯。" cancel-text="保留评论" confirm-text="确认撤回" :busy="revokeBusy" busy-text="正在撤回…" @cancel="cancelRevoke" @confirm="confirmRevoke" />
+        <confirm-dialog v-if="reportTarget != null" :title="reportTitle" :message="reportMessage" cancel-text="取消" confirm-text="提交举报" :busy="reportBusy" busy-text="正在提交…" @cancel="cancelReport" @confirm="confirmReport">
+            <view class="report-types">
+                <view v-for="option in reportTypeOptions" :key="option.code" class="report-option" :class="reportDraft.reportType == option.code ? 'report-option-active' : ''" @click="chooseReportType(option.code)">
+                    <text class="report-option-text">{{ option.label }}</text>
+                </view>
+            </view>
+            <textarea class="report-reason" v-model="reportDraft.reason" :maxlength="500" :disabled="reportBusy" placeholder="补充说明（选填）" aria-label="举报说明"></textarea>
+            <text v-if="reportError.length > 0" class="account-error">{{ reportError }}</text>
+        </confirm-dialog>
     </view>
 </template>
 <script setup lang="uts">
@@ -114,6 +128,7 @@ import { toast } from '../../common/feedback.uts'
 import { HttpResult } from '../../common/http.uts'
 import { Discussion, DiscussionThread, fetchDiscussions, fetchDiscussionReplies, parseDiscussionPage, parseDiscussionThreadPage,
     parseDiscussion, discussionPayload, createDiscussion, createDiscussionReply, reviseDiscussion, revokeDiscussion } from '../../api/comments.uts'
+import { submitReport } from '../../api/reports.uts'
 
 /**
  * 楼层视图。
@@ -123,6 +138,23 @@ import { Discussion, DiscussionThread, fetchDiscussions, fetchDiscussionReplies,
  * replyMore 只描述“已加载的完整回复是否还有下一页”，不复用顶层评论的游标。
  */
 type Floor = { root: Discussion, replies: Array<Discussion>, replyCursor: string, replyMore: boolean, replyExpanded: boolean, replyLoading: boolean }
+
+/** 举报弹层的目标：targetId 用于去重累计，targetContent 是管理员看到的内容快照。 */
+type ReportTarget = { targetType: string, targetId: string, targetContent: string, targetLabel: string }
+
+/** 举报类型选项；代码与后端 ReportType 枚举保持一致。 */
+type ReportTypeOption = { code: string, label: string }
+
+/** 举报草稿在切换目标或取消时重置，避免上一次选择的说明串到下一次举报。 */
+type ReportDraft = { reportType: string, reason: string }
+
+const reportTypeOptions: Array<ReportTypeOption> = [
+    { code: 'SPAM', label: '垃圾灌水' },
+    { code: 'ABUSE', label: '人身攻击' },
+    { code: 'OBSCENE', label: '色情低俗' },
+    { code: 'ADVERTISING', label: '引流广告' },
+    { code: 'OTHER', label: '其他违规' }
+]
 
 const initialFloors: Array<Floor> = []
 const state = reactive({
@@ -154,10 +186,16 @@ const state = reactive({
     pendingContent: '',
     /** 待撤回的评论与撤回进行中状态 */
     revoking: null as Discussion | null,
-    revokeBusy: false
+    revokeBusy: false,
+    /** 待提交举报的目标、草稿与错误提示 */
+    reportTarget: null as ReportTarget | null,
+    reportDraft: { reportType: '', reason: '' } as ReportDraft,
+    reportBusy: false,
+    reportError: ''
 })
 const { statusBarHeight, validTarget, floors, hasMore, loading, loaded, errorText, refreshing,
-    currentRefreshTime, scrollTop, draft, replyTo, editing, submitting, composeError, revoking, revokeBusy } = toRefs(state)
+    currentRefreshTime, scrollTop, draft, replyTo, editing, submitting, composeError, revoking, revokeBusy,
+    reportTarget, reportDraft, reportBusy, reportError } = toRefs(state)
 
 /** 当前编辑器标题：编辑优先于回复，二者都没有时是发表新评论。 */
 const composeTitle = computed((): string => {
@@ -177,6 +215,14 @@ const submitLabel = computed((): string => {
     if (state.editing != null) return '保存修改'
     if (state.replyTo != null) return '发布回复'
     return '发表评论'
+})
+const reportTitle = computed((): string => state.reportTarget == null ? '举报' : '举报' + state.reportTarget.targetLabel)
+const reportMessage = computed((): string => {
+    const target = state.reportTarget
+    if (target == null) return ''
+    if (target.targetType == 'AVATAR') return '提交后管理员会看到这张头像。'
+    if (target.targetType == 'NICKNAME') return '提交后管理员会看到这个昵称。'
+    return '提交后管理员会看到这条评论。'
 })
 
 // 页面级请求版本：切目标、离页、刷新都会递增，迟到响应据此丢弃。
@@ -483,6 +529,64 @@ function cancelRevoke(): void {
 }
 
 /**
+ * 打开举报弹层。
+ *
+ * targetId 负责按对象去重与累计，targetContent 保存举报人当时看到的内容；
+ * 自己的内容不显示入口，服务端仍按登录用户身份做最终约束。
+ */
+function startReport(targetType: string, targetId: string, targetContent: string, targetLabel: string): void {
+    if (state.reportBusy || targetId.length == 0 || targetContent.length == 0) return
+    state.reportTarget = { targetType: targetType, targetId: targetId, targetContent: targetContent, targetLabel: targetLabel }
+    state.reportDraft.reportType = ''
+    state.reportDraft.reason = ''
+    state.reportError = ''
+}
+
+function chooseReportType(code: string): void {
+    if (state.reportBusy) return
+    state.reportDraft.reportType = code
+    state.reportError = ''
+}
+
+function cancelReport(): void {
+    if (state.reportBusy) return
+    state.reportTarget = null
+    state.reportDraft.reportType = ''
+    state.reportDraft.reason = ''
+    state.reportError = ''
+}
+
+/** 提交举报；失败保留弹层与草稿，成功提示管理员会收到系统消息。 */
+async function confirmReport(): Promise<void> {
+    const target = state.reportTarget
+    if (target == null || state.reportBusy) return
+    if (state.reportDraft.reportType.length == 0) { state.reportError = '请选择举报类型'; return }
+    state.reportBusy = true
+    state.reportError = ''
+    try {
+        const result = await submitReport(
+            target.targetType,
+            target.targetId,
+            state.reportDraft.reportType,
+            target.targetContent,
+            state.reportDraft.reason.trim()
+        )
+        if (!result.ok) {
+            state.reportError = result.message.length > 0 ? result.message : '举报提交失败，请稍后重试'
+            return
+        }
+        state.reportTarget = null
+        state.reportDraft.reportType = ''
+        state.reportDraft.reason = ''
+        toast('举报已提交，管理员会收到系统消息', 2500)
+    } catch (_error) {
+        state.reportError = '网络异常，请稍后重试'
+    } finally {
+        state.reportBusy = false
+    }
+}
+
+/**
  * 确认撤回。
  *
  * 撤回楼层根会连同整层一起不再展示，因此直接移除整个楼层；
@@ -620,6 +724,11 @@ onUnload(() => {
 .discussion-more { display: flex; min-height: 40px; align-items: center; justify-content: center; }
 .discussion-more-text { font-size: 11px; line-height: 16px; color: #C2410C; }
 .discussion-empty { align-items: center; padding: 40px 20px; }
+.report-types { flex-direction: row; flex-wrap: wrap; margin-top: 12px; }
+.report-option { display: flex; min-height: 32px; margin: 0 6px 6px 0; padding: 0 10px; border-width: 1px; border-style: solid; border-color: #EADDD1; border-radius: 8px; align-items: center; justify-content: center; background-color: #FCF9F6; }
+.report-option-active { border-color: #E4572E; background-color: #FFF0E6; }
+.report-option-text { font-size: 11px; line-height: 18px; color: #7A6C60; }
+.report-reason { width: 100%; height: 60px; margin-top: 6px; padding: 8px; border-radius: 10px; background-color: #FDF6F0; font-size: 12px; line-height: 18px; color: #463A32; }
 /* #ifdef WEB */
 .account-page .discussion-compose-head, .account-page .discussion-compose-foot, .account-page .discussion-author,
 .account-page .discussion-author-line, .account-page .discussion-actions, .account-page .discussion-reply-head { flex-direction: row; }
