@@ -545,6 +545,8 @@ onPageShow(() => {
 .review-feed-card { padding: 10px 12px; margin-bottom: 8px; border-radius: 12px; background-color: #FFFFFF; }
 .review-feed-author-row { flex-direction: row; align-items: center; }
 .review-feed-avatar { width: 28px; height: 28px; margin-right: 8px; border-radius: 14px; overflow: hidden; flex-shrink: 0; background-color: #F6EEE7; }
+/* 昵称区吃掉剩余宽度并允许收缩，处置名（最长 81 字）才会按 max-lines 省略，不撑破卡片。 */
+.review-author { flex: 1; min-width: 0; }
 .review-feed-author-name { font-size: 13px; line-height: 18px; font-weight: bold; color: #3C3029; }
 .review-feed-date { margin-top: 0; font-size: 10px; line-height: 14px; color: #A09083; }
 .review-feed-rating { flex-direction: row; align-items: center; margin-top: 6px; }
@@ -592,7 +594,7 @@ onPageShow(() => {
 .review-discussion-empty { padding-top: 0; padding-bottom: 0; background-color: transparent; }
 .review-discussion-line { margin-bottom: 6px; }
 .review-discussion-head { flex-direction: row; align-items: center; }
-.review-discussion-name { flex-shrink: 1; font-size: 11px; line-height: 16px; font-weight: bold; color: #5A4A3E; }
+.review-discussion-name { flex-shrink: 1; min-width: 0; font-size: 11px; line-height: 16px; font-weight: bold; color: #5A4A3E; }
 .review-discussion-official { flex-shrink: 0; margin-left: 5px; padding: 0 5px; border-radius: 4px; background-color: #FFE8D9; font-size: 9px; line-height: 14px; color: #C2410C; }
 .review-discussion-text { margin-top: 1px; font-size: 12px; line-height: 18px; color: #6E5D50; }
 .review-discussion-entry { flex-direction: row; align-items: center; min-height: 36px; margin-top: 2px; }

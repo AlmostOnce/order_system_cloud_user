@@ -30,10 +30,11 @@
 					class="field-input"
 					type="text"
 					v-model="username"
-					placeholder="2-64 个字符"
+					placeholder="2-64 个字符，不含空格"
 					placeholder-class="field-placeholder"
 					:maxlength="64"
 					confirm-type="next"
+					@input="onUsernameInput"
 					@focus="onFieldFocus('username')"
 					@blur="onFieldBlur"
 				/>
@@ -172,6 +173,27 @@ const state = reactive({
 
 const { emailVerificationToken, verificationExpiresAt, statusBarHeight, username, email, password, confirmPassword, showPassword, focusedField, usernameError, emailError, passwordError, confirmError, submitting, registered, registeredUserNo, entered } = toRefs(state)
 
+/**
+ * 昵称输入清洗：删除空白、全角空格与零宽字符。
+ *
+ * 与后端 NicknameRules.clean 保持同一口径，输入时即过滤，避免用户提交后
+ * 才发现「代 刷」被压缩成「代刷」；服务端仍会再清洗一次作为兜底。
+ *
+ * @param value 输入框原始值
+ * @return 不含空白与不可见字符的昵称
+ */
+function sanitizeNickname(value: string): string {
+    return value.replace(/[\s\u3000\u200B\u200C\u200D\uFEFF]/g, '');
+}
+
+/** 输入昵称时实时去掉空白与零宽字符，让长度校验与最终提交值一致。 */
+function onUsernameInput(event: UniInputEvent) {
+    const cleaned = sanitizeNickname(event.detail.value);
+    if (cleaned != state.username) {
+        state.username = cleaned;
+    }
+}
+
 function onFieldFocus(field: string) {
     // 记录当前聚焦字段，驱动对应输入框的聚焦样式。
     state.focusedField = field;
@@ -202,7 +224,7 @@ function togglePassword() {
 
 function validateForm(): boolean {
     // 逐项校验并把结果写入错误字段，返回整体是否通过。
-    const username = state.username.trim();
+    const username = sanitizeNickname(state.username).trim();
     // 昵称长度需与后端约束一致，避免提交后才被后端拒绝。
     if (username.length < 2 || username.length > 64) {
         state.usernameError = '昵称长度需在 2 到 64 个字符之间';
@@ -254,7 +276,7 @@ function submit() {
     state.submitting = true;
     // 调用注册流程，成功时展示系统分配的用户号。
     const version = pageVersion;
-    doRegister(state.username.trim(), state.email.trim(), state.password, state.emailVerificationToken).then((result: RegistrationResult) => {
+    doRegister(sanitizeNickname(state.username).trim(), state.email.trim(), state.password, state.emailVerificationToken).then((result: RegistrationResult) => {
         if (version != pageVersion) return;
         // 请求结束，无论成败都先解除忙碌态。
         state.submitting = false;

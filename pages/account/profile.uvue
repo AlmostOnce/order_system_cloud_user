@@ -40,8 +40,8 @@
             </view>
         </scroll-view>
         <!-- 输入放在滚动区外的统一弹层中，原资料列表始终保留，避免编辑时改变页面高度。 -->
-        <confirm-dialog v-if="editing" title="修改昵称" message="请输入2至64个字符的昵称" confirm-text="保存" :busy="profileSaving" busy-text="保存中…" @cancel="cancelEdit" @confirm="saveProfile">
-            <input class="profile-dialog-input" v-model="draftUsername" :maxlength="64" :disabled="profileSaving" placeholder="请输入昵称" confirm-type="done" @confirm="saveProfile" />
+        <confirm-dialog v-if="editing" title="修改昵称" message="请输入2至64个字符的昵称，不能包含空格" confirm-text="保存" :busy="profileSaving" busy-text="保存中…" @cancel="cancelEdit" @confirm="saveProfile">
+            <input class="profile-dialog-input" v-model="draftUsername" :maxlength="64" :disabled="profileSaving" placeholder="请输入昵称" confirm-type="done" @input="onDraftUsernameInput" @confirm="saveProfile" />
         </confirm-dialog>
         <confirm-dialog v-if="emailAuthorizationVisible" title="验证登录密码" message="验证通过后进入邮箱更换页面。" confirm-text="验证并继续" :busy="emailAuthorizationLoading" busy-text="验证中…" @cancel="closeEmailAuthorization" @confirm="authorizeAndEditEmail">
             <input class="profile-dialog-input" v-model="emailAuthorizationPassword" :password="true" :maxlength="64" :disabled="emailAuthorizationLoading" placeholder="请输入登录密码" confirm-type="done" @confirm="authorizeAndEditEmail" />
@@ -71,6 +71,26 @@ const state = reactive({ editing: false, profileSaving: false, emailAuthorizatio
 
 const { editing, profileSaving, emailAuthorizationVisible, emailAuthorizationLoading, emailAuthorizationPassword, emailAuthorizationError, draftUsername, profileError, refreshing, currentRefreshTime, statusBarHeight, loading, avatarUrl, avatarChoosing, avatarUploading, avatarError, pendingAvatarKey, errorText, username, userUuid, roleName, email, userNo, createdAt } = toRefs(state)
 
+/**
+ * 删除昵称中的空白、全角空格与零宽字符，与后端清洗口径一致。
+ *
+ * 输入时即过滤，保证弹层里的长度校验与最终提交值一致；服务端仍会兜底。
+ *
+ * @param value 输入框原始值
+ * @return 可直接提交的昵称
+ */
+function sanitizeNickname(value: string): string {
+    return value.replace(/[\s\u3000\u200B\u200C\u200D\uFEFF]/g, '');
+}
+
+/** 昵称编辑框输入时实时去掉空白与不可见字符。 */
+function onDraftUsernameInput(event: UniInputEvent) {
+    const cleaned = sanitizeNickname(event.detail.value);
+    if (cleaned != state.draftUsername) {
+        state.draftUsername = cleaned;
+    }
+}
+
 function startEdit() {
     if (state.loading || state.refreshing || state.emailAuthorizationVisible || state.avatarChoosing || state.avatarUploading) return;
     state.draftUsername = state.username;
@@ -87,7 +107,7 @@ function cancelEdit() {
 
 function saveProfile(): Promise<void> {
     if (!state.editing || state.profileSaving) return Promise.resolve();
-    const name = state.draftUsername.trim();
+    const name = sanitizeNickname(state.draftUsername).trim();
     state.profileError = '';
     if (name.length < 2 || name.length > 64) { toast('昵称长度为2至64个字符'); return Promise.resolve(); }
     state.profileSaving = true;
