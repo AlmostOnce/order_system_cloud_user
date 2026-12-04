@@ -43,11 +43,11 @@
                     <!-- 楼层列表：顶层评论按时间倒序，楼层内回复按时间正序。 -->
                     <view v-for="floor in floors" :key="floor.root.discussionId" class="account-card vapor-account-secondary--account-card discussion-floor">
                         <view class="discussion-author">
-                            <view v-if="floor.root.authorAvatarUrl.length > 0 && !floor.root.mine" class="discussion-avatar report-inline-trigger" @click="startReport('AVATAR', floor.root.authorAvatarUrl, floor.root.authorAvatarUrl, floor.root.authorName + ' 的头像')"><business-image :src="floor.root.authorAvatarUrl" kind="avatar"></business-image></view>
+                            <view v-if="floor.root.authorAvatarUrl.length > 0 && !floor.root.mine" class="discussion-avatar report-inline-trigger" @click="startReport('AVATAR', floor.root.authorAvatarUrl, floor.root.authorAvatarUrl, floor.root.authorName + ' 的头像', floor.root.discussionId)"><business-image :src="floor.root.authorAvatarUrl" kind="avatar"></business-image></view>
                             <view v-else class="discussion-avatar"><business-image :src="floor.root.authorAvatarUrl" kind="avatar"></business-image></view>
                             <view class="discussion-author-copy">
                                 <view class="discussion-author-line">
-                                    <text v-if="!floor.root.mine" class="discussion-author-name report-inline-trigger" :max-lines="1" @click="startReport('NICKNAME', floor.root.authorName, floor.root.authorName, floor.root.authorName + ' 的昵称')">{{ floor.root.authorName }}</text>
+                                    <text v-if="!floor.root.mine" class="discussion-author-name report-inline-trigger" :max-lines="1" @click="startReport('NICKNAME', floor.root.authorName, floor.root.authorName, floor.root.authorName + ' 的昵称', floor.root.discussionId)">{{ floor.root.authorName }}</text>
                                     <text v-else class="discussion-author-name" :max-lines="1">{{ floor.root.authorName }}</text>
                                     <text v-if="floor.root.official" class="discussion-official">商家</text>
                                 </view>
@@ -59,14 +59,14 @@
                             <view class="discussion-action" @click="startReply(floor.root)"><text class="discussion-action-text">回复</text></view>
                             <view v-if="floor.root.mine" class="discussion-action" @click="startEdit(floor.root)"><text class="discussion-action-text">编辑</text></view>
                             <view v-if="floor.root.mine" class="discussion-action" @click="askRevoke(floor.root)"><text class="discussion-action-danger">撤回</text></view>
-                            <view v-if="!floor.root.mine" class="discussion-action" @click="startReport('COMMENT', floor.root.discussionId, floor.root.content, '评论')"><text class="discussion-action-text">举报</text></view>
+                            <view v-if="!floor.root.mine" class="discussion-action" @click="startReport('COMMENT', floor.root.discussionId, floor.root.content, '评论', floor.root.discussionId)"><text class="discussion-action-text">举报</text></view>
                         </view>
 
                         <!-- 楼层回复：预览最多三条，完整对话按需分页加载，不在首屏一次拉完。 -->
                         <view v-if="floor.replies.length > 0 || floor.root.replyCount > 0" class="discussion-replies">
                             <view v-for="reply in floor.replies" :key="reply.discussionId" class="discussion-reply">
                                 <view class="discussion-reply-head">
-                                    <text v-if="!reply.mine" class="discussion-reply-name report-inline-trigger" :max-lines="1" @click="startReport('NICKNAME', reply.authorName, reply.authorName, reply.authorName + ' 的昵称')">{{ reply.authorName }}</text>
+                                    <text v-if="!reply.mine" class="discussion-reply-name report-inline-trigger" :max-lines="1" @click="startReport('NICKNAME', reply.authorName, reply.authorName, reply.authorName + ' 的昵称', reply.discussionId)">{{ reply.authorName }}</text>
                                     <text v-else class="discussion-reply-name" :max-lines="1">{{ reply.authorName }}</text>
                                     <text v-if="reply.official" class="discussion-official">商家</text>
                                     <text class="discussion-reply-date">{{ formatDate(reply.createdAt) }}</text>
@@ -79,7 +79,7 @@
                                     <view class="discussion-action" @click="startReply(reply)"><text class="discussion-action-text">回复</text></view>
                                     <view v-if="reply.mine" class="discussion-action" @click="startEdit(reply)"><text class="discussion-action-text">编辑</text></view>
                                     <view v-if="reply.mine" class="discussion-action" @click="askRevoke(reply)"><text class="discussion-action-danger">撤回</text></view>
-                                    <view v-if="!reply.mine" class="discussion-action" @click="startReport('COMMENT', reply.discussionId, reply.content, '回复')"><text class="discussion-action-text">举报</text></view>
+                                    <view v-if="!reply.mine" class="discussion-action" @click="startReport('COMMENT', reply.discussionId, reply.content, '回复', reply.discussionId)"><text class="discussion-action-text">举报</text></view>
                                 </view>
                             </view>
                             <view v-if="showRepliesAction(floor)" class="discussion-more" @click="toggleReplies(floor)">
@@ -140,7 +140,7 @@ import { submitReport } from '../../api/reports.uts'
 type Floor = { root: Discussion, replies: Array<Discussion>, replyCursor: string, replyMore: boolean, replyExpanded: boolean, replyLoading: boolean }
 
 /** 举报弹层的目标：targetId 用于去重累计，targetContent 是管理员看到的内容快照。 */
-type ReportTarget = { targetType: string, targetId: string, targetContent: string, targetLabel: string }
+type ReportTarget = { targetType: string, targetId: string, targetContent: string, targetLabel: string, sourceDiscussionId: string }
 
 /** 举报类型选项；代码与后端 ReportType 枚举保持一致。 */
 type ReportTypeOption = { code: string, label: string }
@@ -534,9 +534,9 @@ function cancelRevoke(): void {
  * targetId 负责按对象去重与累计，targetContent 保存举报人当时看到的内容；
  * 自己的内容不显示入口，服务端仍按登录用户身份做最终约束。
  */
-function startReport(targetType: string, targetId: string, targetContent: string, targetLabel: string): void {
+function startReport(targetType: string, targetId: string, targetContent: string, targetLabel: string, sourceDiscussionId: string): void {
     if (state.reportBusy || targetId.length == 0 || targetContent.length == 0) return
-    state.reportTarget = { targetType: targetType, targetId: targetId, targetContent: targetContent, targetLabel: targetLabel }
+    state.reportTarget = { targetType: targetType, targetId: targetId, targetContent: targetContent, targetLabel: targetLabel, sourceDiscussionId: sourceDiscussionId }
     state.reportDraft.reportType = ''
     state.reportDraft.reason = ''
     state.reportError = ''
@@ -569,6 +569,7 @@ async function confirmReport(): Promise<void> {
             target.targetId,
             state.reportDraft.reportType,
             target.targetContent,
+            target.sourceDiscussionId,
             state.reportDraft.reason.trim()
         )
         if (!result.ok) {

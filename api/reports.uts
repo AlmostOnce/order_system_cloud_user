@@ -5,12 +5,15 @@ import { httpPost, HttpResult } from '../common/http.uts'
  *
  * 学生端只提交评论、头像、昵称三类公开内容；targetId 用于按对象去重和累计，
  * targetContent 是举报人当时看到的内容快照，管理员据此受理，即使原文后来被编辑或撤回也不会丢失。
+ * sourceDiscussionId 是举报入口所在的评论标识：头像与昵称本身不含作者信息，
+ * 服务端靠它反查被举报账号，便于管理员从队列直接去处置。
  */
 export function submitReport(
     targetType: string,
     targetId: string,
     reportType: string,
     targetContent: string,
+    sourceDiscussionId: string,
     reason: string
 ): Promise<HttpResult> {
     return httpPost('/users/me/reports', {
@@ -18,6 +21,7 @@ export function submitReport(
         targetId: targetId,
         reportType: reportType,
         targetContent: targetContent,
+        sourceDiscussionId: sourceDiscussionId,
         reason: reason
     }, true)
 }
