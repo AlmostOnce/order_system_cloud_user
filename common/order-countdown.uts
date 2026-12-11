@@ -1,12 +1,26 @@
-/** 服务端无时区的订单时间按项目约定UTC+8解释，避免设备时区改变支付期限。 */
-export function orderPaymentDeadline(createdAt: string): number {
-    let value = createdAt.trim().replace(' ', 'T')
-    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/i.test(value)) return 0
-    if (!/(Z|[+-]\d{2}:\d{2})$/i.test(value)) value = value + '+08:00'
-    const created = Date.parse(value)
-    return Number.isFinite(created) ? created + 15 * 60 * 1000 : 0
+/**
+ * 支付截止时刻完全取自服务端：paymentExpiresAt 是订单 expires_at 的毫秒时间戳。
+ *
+ * 这里刻意不再用「下单时间 + 15 分钟」自算窗口。支付窗口是后端的业务参数，
+ * 前端再保存一份常量就会出现「同一规则两处实现」：后端调整窗口、或补发/导入订单的
+ * expires_at 与 createdAt + 15 分钟不一致时，前端会显示已超时并禁用支付按钮，
+ * 而后端仍然允许支付，学生看到的是两个互相矛盾的结论。
+ *
+ * 返回 0 表示服务端没有给出可用的截止时间（字段缺失或订单数据异常）。
+ * 调用方应把它当作「未知」处理，不能直接当作「已超时」去拦截支付。
+ *
+ * @param paymentExpiresAt 服务端下发的支付截止毫秒时间戳
+ * @returns 可用的截止时间戳；不可用时为 0
+ */
+export function orderPaymentDeadline(paymentExpiresAt: number): number {
+    if (!Number.isFinite(paymentExpiresAt) || paymentExpiresAt <= 0) return 0
+    return paymentExpiresAt
 }
 
+/**
+ * 把剩余秒数格式化为 mm:ss。
+ * 负数说明已经超过截止时刻，返回占位符而不是 00:00，避免与「刚好最后一秒」混淆。
+ */
 export function orderPaymentTimeLabel(seconds: number): string {
     if (seconds < 0) return '--:--'
     return Math.floor(seconds / 60).toString().padStart(2, '0') + ':' + (seconds % 60).toString().padStart(2, '0')

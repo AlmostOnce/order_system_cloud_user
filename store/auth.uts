@@ -135,9 +135,21 @@ export function login(account: string, password: string, captchaId: string, capt
 				return
 			}
 
-			if (parseTokenPayload(accessToken) == null) {
+			// 解析令牌载荷；同时用同一份载荷校验角色，避免解析两次。
+			const tokenUser = parseTokenPayload(accessToken)
+			if (tokenUser == null) {
 				clearTokens()
 				resolve({ok: false, message: '登录凭据格式不兼容，请确认认证服务已更新后重试', emailVerificationRequired: false, deletionPending: false})
+				return
+			}
+
+			// 学生端只承载 CUSTOMER。店主、餐厅经理、总经理、系统管理员的令牌即使合法也不能落盘：
+			// 一旦写入本地存储，后续每个请求都会带管理账号身份，并建立学生端的通知长连接，
+			// 靠首页文案提示无法阻止越权操作。必须在 saveTokens 之前拦截，且不启动通知会话。
+			if (tokenUser.roleCode != 'CUSTOMER') {
+				clearTokens()
+				stopNotificationSession(true)
+				resolve({ok: false, message: '该账号请使用管理端登录', emailVerificationRequired: false, deletionPending: false})
 				return
 			}
 
@@ -246,6 +258,14 @@ export function currentUser(): TokenPayload | null {
 	if (user == null) {
 		// 旧版数字标识或损坏凭据不能继续驱动自动跳转；保留记住的账号。
 		clearTokens()
+		return null
+	}
+	// 冷启动恢复同样要守角色边界：调试期可能残留管理账号在学生端的令牌，
+	// 直接当作未登录处理，清掉凭据并断开通知连接，避免它继续驱动页面跳转。
+	if (user.roleCode != 'CUSTOMER') {
+		clearTokens()
+		try { stopNotificationSession(true) } catch (_error) {}
+		return null
 	}
 	return user
 }

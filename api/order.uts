@@ -39,14 +39,29 @@ export type CustomerOrder = {
     payableAmount: number
     /** 实际核销的用户券 ID；未使用优惠券时为0。 */
     userCouponId: number
-    /** 下单时保存的券名称快照，避免券模板后续修改影响历史订单显示。 */
-    couponTitleSnapshot: string
+    /**
+     * 下单时保存的券名称快照，避免券模板后续修改影响历史订单显示。
+     * 字段名必须与后端 OrderDetailVO 的输出保持一致：后端把订单实体的
+     * couponTitleSnapshot 以 couponTitle 输出，这里若沿用实体名会永远取到空串。
+     */
+    couponTitle: string
     status: string
     remark: string
     pickupCode: string
     createdAt: string
     paymentExpiresAt: number
     serverTime: number
+    /**
+     * 售后申请截止时刻，服务端本地时间字符串（与 createdAt 同格式）。
+     * 只有「已完成」订单有值；尚未完成或不可申请时为空串。
+     * 仅用于展示"可在何时之前申请"，是否放行由 refundWindowClosed 决定。
+     */
+    refundableUntil: string
+    /**
+     * 服务端判定的售后窗口是否已关闭。
+     * 前端据此隐藏申请表单，不再自己保存 72 小时常量做时间减法。
+     */
+    refundWindowClosed: boolean
     items: Array<OrderLine>
 }
 
@@ -92,8 +107,10 @@ export function parseOrder(data: UTSJSONObject): CustomerOrder | null {
     }
     return { orderId: id, orderNo: jsonString(data, 'orderNo') ?? '', windowId: windowId, windowName: jsonString(data, 'windowName') ?? '',
         totalAmount: amount, discountAmount: discountAmount, payableAmount: payableAmount, userCouponId: userCouponId,
-        couponTitleSnapshot: jsonString(data, 'couponTitleSnapshot') ?? '', status: status,
-        remark: jsonString(data, 'remark') ?? '', pickupCode: jsonString(data, 'pickupCode') ?? '', createdAt: jsonString(data, 'createdAt') ?? '', paymentExpiresAt: jsonNumber(data, 'paymentExpiresAt') ?? 0, serverTime: jsonNumber(data, 'serverTime') ?? 0, items: items }
+        couponTitle: jsonString(data, 'couponTitle') ?? '', status: status,
+        remark: jsonString(data, 'remark') ?? '', pickupCode: jsonString(data, 'pickupCode') ?? '', createdAt: jsonString(data, 'createdAt') ?? '', paymentExpiresAt: jsonNumber(data, 'paymentExpiresAt') ?? 0, serverTime: jsonNumber(data, 'serverTime') ?? 0,
+        // 老版本后端不返回售后字段时按"无截止时间、窗口未关闭"兼容，行为退回到按状态判断。
+        refundableUntil: jsonString(data, 'refundableUntil') ?? '', refundWindowClosed: jsonBoolean(data, 'refundWindowClosed') ?? false, items: items }
 }
 
 export function createOrder(body: UTSJSONObject, key: string): Promise<HttpResult> { return httpPost('/orders', body, true, key) }

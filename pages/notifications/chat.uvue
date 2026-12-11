@@ -32,7 +32,7 @@
                 </scroll-view>
                 <!-- 聊天内订单摘要也展示服务端优惠和应付快照，不用原价代替支付金额。 -->
                 <view class="chat-summary-total"><text class="chat-order-note">商品金额</text><text class="chat-summary-amount">¥{{ orderSummary!.totalAmount.toFixed(2) }}</text></view>
-                <view v-if="orderSummary!.discountAmount > 0" class="chat-summary-total"><text class="chat-order-note">{{ orderSummary!.couponTitleSnapshot.length > 0 ? '优惠券 · ' + orderSummary!.couponTitleSnapshot : '优惠券优惠' }}</text><text class="chat-coupon-discount">-¥{{ orderSummary!.discountAmount.toFixed(2) }}</text></view>
+                <view v-if="orderSummary!.discountAmount > 0" class="chat-summary-total"><text class="chat-order-note">{{ orderSummary!.couponTitle.length > 0 ? '优惠券 · ' + orderSummary!.couponTitle : '优惠券优惠' }}</text><text class="chat-coupon-discount">-¥{{ orderSummary!.discountAmount.toFixed(2) }}</text></view>
                 <view class="chat-summary-total"><text class="chat-order-note">实付金额</text><text class="chat-summary-amount">¥{{ orderSummary!.payableAmount.toFixed(2) }}</text></view>
             </view>
             <view v-else class="chat-order-reload" @click="loadOrderSummary"><text class="chat-order-link">订单加载失败，点击重试</text></view>

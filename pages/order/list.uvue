@@ -104,7 +104,8 @@ function rebuildPaymentDeadlines(): void {
     const deadlines: Array<number> = []
     for (let i = 0; i < state.orders.length; i++) {
         const item = state.orders[i]
-        deadlines.push(item.status == '待支付' ? orderPaymentDeadline(item.createdAt) : 0)
+        // 截止时刻取自服务端 expires_at，前端不再用创建时间加固定窗口推算。
+        deadlines.push(item.status == '待支付' ? orderPaymentDeadline(item.paymentExpiresAt) : 0)
     }
     paymentDeadlines = deadlines
 }

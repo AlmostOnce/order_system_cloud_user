@@ -4,7 +4,7 @@
         <view class="account-nav vapor-account-secondary--account-nav"><view class="account-back vapor-account-secondary--account-back" @click="goBack"><view class="account-back-icon"></view></view><text class="account-title">退款与售后</text></view>
         <scroll-view class="account-scroll" direction="vertical" :refresher-enabled="!submitting && !loading && !loadingMore" :refresher-triggered="refreshing" @refresherrefresh="refreshPage" refresher-default-style="none" :refresher-threshold="72" refresher-background="#FDF6F0" @scrolltolower="loadMore" :lower-threshold="80">
             <view class="account-content vapor-account-secondary--account-content">
-                <view v-if="order != null" class="refund-intro"><text class="refund-shop">{{ order!.windowName }}</text><text class="account-note">{{ order!.status == '已支付' ? '商家尚未接单，申请后由平台直接退款并回补库存。' : '按实际购买数量申请，其他菜品正常履约。' }}</text><text class="account-note">完成后72小时内可申请；商家72小时未处理将自动退款。</text></view>
+                <view v-if="order != null" class="refund-intro"><text class="refund-shop">{{ order!.windowName }}</text><text class="account-note">{{ order!.status == '已支付' ? '商家尚未接单，申请后由平台直接退款并回补库存。' : '按实际购买数量申请，其他菜品正常履约。' }}</text><text class="account-note">{{ refundWindowNote }}</text></view>
                 <view v-if="canApply" class="account-card vapor-account-secondary--account-card">
                     <text class="account-heading">选择退款菜品</text>
                     <view v-for="item in order!.items" :key="item.itemId" class="refund-item" :class="selectedId == item.itemId ? 'refund-item-selected' : ''" @click="selectItem(item)">
@@ -56,7 +56,22 @@ const state = reactive({ statusBarHeight: 0, orderId: 0, owner: '', order: null 
     selectedId: 0, quantity: 1, reason: '', requestKey: '', pending: false, submitting: false, loading: false, loadingMore: false,
     nextCursor: '', hasMore: false, historyExpanded: false, refreshing: false, currentRefreshTime: '', loadError: '', confirmMode: '', actionId: 0 })
 const { statusBarHeight, order, records, selectedId, quantity, reason, pending, submitting, loading, loadingMore, hasMore, refreshing, currentRefreshTime, loadError, confirmMode } = toRefs(state)
-const canApply = computed((): boolean => state.order != null && ['已支付', '制作中', '待取货', '已完成'].includes(state.order!.status))
+/** 可申请售后的订单状态；与后端 RefundRules 的状态白名单保持一致。 */
+const APPLICABLE_STATUSES: Array<string> = ['已支付', '制作中', '待取货', '已完成']
+/**
+ * 是否展示申请表单：状态可申请且服务端判定窗口未关闭。
+ * 窗口截止时刻与关闭状态全部由服务端下发，前端不再保存 72 小时常量，
+ * 避免后端调整时限后前端仍放行、提交时才被拒绝。
+ */
+const canApply = computed((): boolean => state.order != null && APPLICABLE_STATUSES.includes(state.order!.status) && !state.order!.refundWindowClosed)
+/** 售后时限说明：有截止时刻就显示具体时间，已关闭则直接说明不能申请。 */
+const refundWindowNote = computed((): string => {
+    const current = state.order
+    if (current == null || !APPLICABLE_STATUSES.includes(current.status)) return ''
+    if (current.refundWindowClosed) return '已超过申请期限，无法再申请退款。'
+    if (current.refundableUntil.length > 0) return '可在 ' + accountDate(current.refundableUntil) + ' 前申请；商家逾期未处理将自动退款。'
+    return '商家逾期未处理将自动退款。'
+})
 const selectedMaximum = computed((): number => state.order?.items.find((item: OrderLine): boolean => item.itemId == state.selectedId)?.refundableQuantity ?? 0)
 const confirmMessage = computed((): string => state.confirmMode == 'apply' ? '本次申请 ' + state.quantity + ' 份，金额按实付计算。未接单的菜品将直接退款。' : (state.confirmMode == 'appeal' ? '将交由有权限的食堂经理或总经理处理。' : '撤回后释放本次申请数量；已批准的退款不能撤回。'))
 let visible = false; let version = 0; let stopLive: (() => void) | null = null
