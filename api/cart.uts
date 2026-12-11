@@ -8,6 +8,7 @@ import { jsonArray, jsonBoolean, jsonNumber, jsonObject, jsonString } from '../c
  * - PUT    /cart/windows/{windowId}/items/{productId}    设置条目目标数量
  * - DELETE /cart/windows/{windowId}/items/{productId}    删除单个条目
  * - DELETE /cart/windows/{windowId}                      清空某个窗口
+ * - POST   /cart/orders/{orderId}/reorder                再来一单：用订单快照替换窗口购物车
  *
  * 注意：增删改接口只返回 Void，写入成功后必须重新 GET 才能拿到服务端核价后的
  * 数量与金额，因此页面上的购物车小计一律以 fetchCart 的结果为准。
@@ -367,6 +368,196 @@ export function clearCartWindow(windowId: number): Promise<CartActionResult> {
 	return new Promise<CartActionResult>((resolve) => {
 		httpDelete('/cart/windows/' + windowId, true).then((result: HttpResult) => {
 			resolve(toActionResult(result))
+		})
+	})
+}
+
+/**
+ * 再来一单成功写入的一行，对应后端 CartReorderLineVO。
+ *
+ * 同时带订单快照单价与当前单价：页面据此提示「价格有变动」，不必再查一次订单。
+ */
+export type ReorderLine = {
+	/** 菜品 ID。 */
+	productId: number
+	/** 商品服务核定的当前名称。 */
+	productName: string
+	/** 规范化规格键。 */
+	selectionKey: string
+	/** 规格展示文字。 */
+	specificationText: string
+	/** 写入数量，等于订单数量（替换语义下不累加）。 */
+	quantity: number
+	/** 当前单价。 */
+	unitPrice: number
+	/** 订单快照单价，订单缺该字段时为 0。 */
+	orderedUnitPrice: number
+	/** 当前单价 × 数量。 */
+	lineAmount: number
+}
+
+/**
+ * 再来一单未能写入的一行，对应后端 CartReorderFailureVO。
+ */
+export type ReorderFailure = {
+	/** 菜品 ID。 */
+	productId: number
+	/** 订单快照名称；菜品下架后仍能让顾客看出是哪道菜。 */
+	productName: string
+	/** 订单里的数量。 */
+	quantity: number
+	/** 稳定错误码，如 CART_409_01、CART_409_03。 */
+	code: string
+	/** 面向顾客的中文原因。 */
+	message: string
+}
+
+/**
+ * 再来一单的完整结果，对应后端 CartReorderVO。
+ *
+ * 语义提醒：这是「替换」。成功返回后本窗口购物车只剩 added 里的菜，
+ * 顾客原先在该窗口选的菜已经不存在。
+ */
+export type ReorderData = {
+	/** 被替换的窗口。 */
+	windowId: number
+	/** 实际写入的行。 */
+	added: Array<ReorderLine>
+	/** 未能写入的行与原因。 */
+	failed: Array<ReorderFailure>
+	/** 写入行数。 */
+	addedCount: number
+	/** 失败行数。 */
+	failedCount: number
+	/** 写入行当前金额合计。 */
+	checkedAmount: number
+	/** 与订单快照单价不一致的行数。 */
+	priceChangedCount: number
+}
+
+/**
+ * 再来一单的请求结果。
+ *
+ * code 需要页面分支处理的两个值：
+ * - `CART_409_06`：本窗口购物车已有商品，需顾客确认替换，此时 data 为空、购物车未被改动；
+ * - `CART_409_02`：窗口已停业，整批中止且购物车未被清空。
+ */
+export type ReorderResult = {
+	/** 是否执行成功。 */
+	ok: boolean
+	/** 失败时的提示文案，可直接展示。 */
+	message: string
+	/** 失败时的业务码；成功或传输层失败时为空串。 */
+	code: string
+	/** 成功时的执行结果，失败时为 null。 */
+	data: ReorderData | null
+}
+
+/**
+ * 把后端返回的一行解析为强类型结构。
+ *
+ * @param raw 后端行对象
+ * @return 强类型行
+ */
+function toReorderLine(raw: UTSJSONObject): ReorderLine {
+	return {
+		productId: jsonNumber(raw, 'productId') ?? 0,
+		productName: jsonString(raw, 'productName') ?? '',
+		selectionKey: jsonString(raw, 'selectionKey') ?? 'base',
+		specificationText: jsonString(raw, 'specificationText') ?? '',
+		quantity: jsonNumber(raw, 'quantity') ?? 0,
+		unitPrice: jsonNumber(raw, 'unitPrice') ?? 0,
+		orderedUnitPrice: jsonNumber(raw, 'orderedUnitPrice') ?? 0,
+		lineAmount: jsonNumber(raw, 'lineAmount') ?? 0
+	}
+}
+
+/**
+ * 把后端返回的一行失败解析为强类型结构。
+ *
+ * @param raw 后端失败对象
+ * @return 强类型失败项
+ */
+function toReorderFailure(raw: UTSJSONObject): ReorderFailure {
+	return {
+		productId: jsonNumber(raw, 'productId') ?? 0,
+		productName: jsonString(raw, 'productName') ?? '',
+		quantity: jsonNumber(raw, 'quantity') ?? 0,
+		code: jsonString(raw, 'code') ?? '',
+		message: jsonString(raw, 'message') ?? ''
+	}
+}
+
+/**
+ * 解析再来一单响应体。
+ *
+ * @param envelope 后端统一响应体
+ * @return 解析结果；结构异常时返回 null
+ */
+function parseReorder(envelope: UTSJSONObject): ReorderData | null {
+	const rawData = jsonObject(envelope, 'data')
+	if (rawData == null) return null
+	const dataObject = rawData as UTSJSONObject
+	const added = [] as Array<ReorderLine>
+	const rawAdded = jsonArray(dataObject, 'added')
+	if (rawAdded != null) {
+		for (let i = 0; i < rawAdded.length; i++) added.push(toReorderLine(rawAdded[i] as UTSJSONObject))
+	}
+	const failed = [] as Array<ReorderFailure>
+	const rawFailed = jsonArray(dataObject, 'failed')
+	if (rawFailed != null) {
+		for (let i = 0; i < rawFailed.length; i++) failed.push(toReorderFailure(rawFailed[i] as UTSJSONObject))
+	}
+	return {
+		windowId: jsonNumber(dataObject, 'windowId') ?? 0,
+		added: added,
+		failed: failed,
+		addedCount: jsonNumber(dataObject, 'addedCount') ?? added.length,
+		failedCount: jsonNumber(dataObject, 'failedCount') ?? failed.length,
+		checkedAmount: jsonNumber(dataObject, 'checkedAmount') ?? 0,
+		priceChangedCount: jsonNumber(dataObject, 'priceChangedCount') ?? 0
+	}
+}
+
+/**
+ * 再来一单：用订单快照整体替换订单所属窗口的购物车。
+ *
+ * 菜品、数量与规格全部由服务端从订单读取，客户端只提交动作标识与确认标记。
+ * 本窗口购物车非空时，不带 confirmed 的首次调用会返回 `CART_409_06` 且不改动购物车；
+ * 顾客确认后必须换新的 requestId 并带 confirmed=true 重提。
+ *
+ * @param orderId 当前顾客自己的订单 ID
+ * @param requestId 本次点击生成的动作标识，用于服务端防连点；确认后的重提要换新值
+ * @param confirmed 顾客是否已同意替换本窗口购物车
+ * @return 请求结果
+ */
+export function reorderCart(orderId: number, requestId: string, confirmed: boolean): Promise<ReorderResult> {
+	const body: UTSJSONObject = { requestId: requestId, confirmed: confirmed }
+	return new Promise<ReorderResult>((resolve) => {
+		httpPost('/cart/orders/' + orderId + '/reorder', body, true).then((result: HttpResult) => {
+			if (!result.ok) {
+				const failedResult: ReorderResult = {
+					ok: false,
+					message: result.message,
+					code: result.code,
+					data: null
+				}
+				resolve(failedResult)
+				return
+			}
+			const envelope = result.data
+			if (envelope == null) {
+				const abnormal: ReorderResult = { ok: false, message: '再来一单响应异常，请稍后重试', code: '', data: null }
+				resolve(abnormal)
+				return
+			}
+			const data = parseReorder(envelope)
+			if (data == null) {
+				const missing: ReorderResult = { ok: false, message: '再来一单响应异常，请稍后重试', code: '', data: null }
+				resolve(missing)
+				return
+			}
+			resolve({ ok: true, message: '', code: '', data: data })
 		})
 	})
 }

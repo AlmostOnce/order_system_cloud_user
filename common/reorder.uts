@@ -1,0 +1,164 @@
+/**
+ * 「再来一单」的页面编排。
+ *
+ * 详情页与订单列表页都要做同一件事，差别只在入口位置，因此把"调接口 + 判定结果状态"
+ * 收敛到这里，避免两份实现漂移。
+ *
+ * 页面仍负责两件只有页面能做的事：
+ * 1. 弹确认框（替换确认、部分失败确认）——组件在页面里；
+ * 2. 跳转结算页——路由动作由页面决定。
+ *
+ * 本模块不抛异常、不 reject，一律以 ReorderOutcome 返回，页面按 state 分支即可。
+ */
+import { reorderCart, ReorderLine, ReorderFailure, ReorderResult } from '../api/cart.uts'
+
+/**
+ * 再来一单的结果状态。
+ *
+ * - `added`：全部成功，直接跳结算页；
+ * - `partial`：部分成功，需把失败项告知顾客，由顾客选择是否继续结算；
+ * - `none`：一道菜都没加进去，购物车未被改动，留在原页展示原因；
+ * - `needConfirm`：本窗口购物车已有商品，需顾客确认替换，购物车同样未被改动；
+ * - `failed`：请求失败或响应异常，提示文案后让顾客重试。
+ */
+export type ReorderOutcome = {
+	/** 结果状态，见上方说明。 */
+	state: string
+	/** 业务码，如 CART_409_06；无码时为空串。 */
+	code: string
+	/** 可直接展示的提示文案。 */
+	message: string
+	/** 订单所属窗口，成功跳转时使用。 */
+	windowId: number
+	/** 成功写入的行。 */
+	added: Array<ReorderLine>
+	/** 失败行。 */
+	failed: Array<ReorderFailure>
+	/** 失败项的简短清单，用于确认框正文；无失败时为空串。 */
+	failedSummary: string
+	/** 与订单快照单价不一致的行数。 */
+	priceChangedCount: number
+}
+
+/**
+ * 生成一次动作标识。
+ *
+ * 用途只有一个：让服务端把"同一次点击的重复提交"识别出来。因此它必须每次点击都不同，
+ * 但不需要全局唯一——时间戳加随机数已经足够，长度也远低于服务端 64 字符上限。
+ *
+ * @return 动作标识
+ */
+export function createReorderRequestId(): string {
+	return 'r' + Date.now().toString() + '-' + Math.floor(Math.random() * 1000000).toString()
+}
+
+/**
+ * 把失败行拼成一句可以直接放进确认框的话。
+ *
+ * 只列前三项：列表太长会把确认框撑成滚动区，顾客也不会逐条读；
+ * 其余用"等 N 个菜品"概括，具体数量看 failed 数组。
+ *
+ * @param failed 失败行
+ * @return 简短清单；无失败时为空串
+ */
+function summarizeFailures(failed: Array<ReorderFailure>): string {
+	if (failed.length == 0) return ''
+	const lines = [] as Array<string>
+	const limit = failed.length > 3 ? 3 : failed.length
+	for (let i = 0; i < limit; i++) {
+		const item = failed[i]
+		const name = item.productName.length > 0 ? item.productName : ('菜品 ' + item.productId.toString())
+		lines.push(name + '（' + item.message + '）')
+	}
+	const summary = lines.join('\n')
+	if (failed.length > 3) return summary + '\n等 ' + failed.length.toString() + ' 个菜品未加入'
+	return summary
+}
+
+/**
+ * 把接口结果转换为页面可直接分支的结果状态。
+ *
+ * @param result 接口结果
+ * @return 结果状态
+ */
+function toOutcome(result: ReorderResult): ReorderOutcome {
+	if (!result.ok) {
+		// 需确认替换不是失败：它是一个正常的中间状态，购物车此时并未被改动。
+		const state = result.code == 'CART_409_06' ? 'needConfirm' : 'failed'
+		return {
+			state: state,
+			code: result.code,
+			message: result.message,
+			windowId: 0,
+			added: [] as Array<ReorderLine>,
+			failed: [] as Array<ReorderFailure>,
+			failedSummary: '',
+			priceChangedCount: 0
+		}
+	}
+	const data = result.data
+	if (data == null) {
+		return {
+			state: 'failed',
+			code: '',
+			message: '再来一单响应异常，请稍后重试',
+			windowId: 0,
+			added: [] as Array<ReorderLine>,
+			failed: [] as Array<ReorderFailure>,
+			failedSummary: '',
+			priceChangedCount: 0
+		}
+	}
+	let state = 'added'
+	let message = ''
+	if (data.addedCount == 0) {
+		// 一道菜都没加入：购物车没被改动，页面留在原处说明原因。
+		state = 'none'
+		message = data.failed.length == 0 ? '所选菜品暂不可售，请返回菜单重新选择' : '菜品暂不可售，请返回菜单重新选择'
+	} else if (data.failedCount > 0) {
+		state = 'partial'
+		message = '已加入 ' + data.addedCount.toString() + ' 个菜品，' + data.failedCount.toString() + ' 个未加入'
+	}
+	return {
+		state: state,
+		code: '',
+		message: message,
+		windowId: data.windowId,
+		added: data.added,
+		failed: data.failed,
+		failedSummary: summarizeFailures(data.failed),
+		priceChangedCount: data.priceChangedCount
+	}
+}
+
+/**
+ * 执行再来一单。
+ *
+ * 调用方约定：
+ * - 第一次调用传 `confirmed=false`；返回 `needConfirm` 时弹确认框，顾客同意后用
+ *   **新的** requestId 与 `confirmed=true` 再调一次。复用旧 requestId 会命中服务端幂等缓存，
+ *   拿回同一个"需确认"，看起来像点了没反应。
+ * - 顾客不同意替换时直接放弃，不要发第二次请求。
+ *
+ * @param orderId 订单 ID
+ * @param requestId 动作标识，由 createReorderRequestId 生成
+ * @param confirmed 顾客是否已确认替换本窗口购物车
+ * @return 结果状态
+ */
+export function reorderOrder(orderId: number, requestId: string, confirmed: boolean): Promise<ReorderOutcome> {
+	return new Promise<ReorderOutcome>((resolve) => {
+		// orderId 非法时不发请求：后端会 400，前端提前拦下更省一轮往返。
+		if (orderId < 1) {
+			const invalid: ReorderOutcome = {
+				state: 'failed', code: '', message: '订单信息异常，请返回列表重试',
+				windowId: 0, added: [] as Array<ReorderLine>, failed: [] as Array<ReorderFailure>,
+				failedSummary: '', priceChangedCount: 0
+			}
+			resolve(invalid)
+			return
+		}
+		reorderCart(orderId, requestId, confirmed).then((result: ReorderResult) => {
+			resolve(toOutcome(result))
+		})
+	})
+}

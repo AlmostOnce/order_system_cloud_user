@@ -49,6 +49,8 @@
 .order-list-countdown-value { font-size: 15px; line-height: 22px; font-weight: bold; color: #C2410C; }
 /* 待支付订单的列表内快捷支付入口：仅负责带参进入详情，支付确认仍在详情页完成。 */
 .order-list-pay { font-size: 13px; line-height: 18px; font-weight: bold; color: #C2410C; }
+/* 再来一单入口与「去支付」同档，弱化颜色避免与实付金额抢视觉；右侧留出与金额的间距。 */
+.order-list-reorder { margin-left: 12px; font-size: 13px; line-height: 18px; font-weight: bold; color: #786F69; }
 /* #ifdef WEB */
 .account-page .order-list-countdown { flex-direction: row; box-sizing: border-box; }
 /* #endif */

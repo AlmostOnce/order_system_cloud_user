@@ -67,6 +67,10 @@
             </view>
         </scroll-view>
         <confirm-dialog v-if="cancelConfirm" title="取消订单？" message="确认后将取消这笔待支付订单，想吃的话可以重新下单。" cancel-text="保留订单" confirm-text="确认取消" :busy="cancelling" busy-text="正在取消…" @cancel="keepOrder" @confirm="cancel" />
+        <!-- 替换确认：服务端判定本窗口购物车非空时返回，此时购物车尚未被改动，取消等于什么都没发生。 -->
+        <confirm-dialog v-if="replaceConfirm" title="替换购物车？" :message="replaceConfirmMessage" cancel-text="取消" confirm-text="替换" :busy="reordering" busy-text="正在替换…" @cancel="cancelReplace" @confirm="confirmReplace" />
+        <!-- 部分失败确认：只列出未加入的菜品与原因，是否仍去结算由学生决定。 -->
+        <confirm-dialog v-if="partialConfirm" title="部分菜品未加入" :message="partialMessage" cancel-text="取消" confirm-text="继续结算" :busy="false" @cancel="cancelPartial" @confirm="continueToCheckout" />
     </view>
 </template>
 <script setup lang="uts">
@@ -81,7 +85,7 @@ import { Review, fetchOrderReviews, parseOrderReviews, commentPayload } from '..
 import RefreshHeader from '../../components/refresh-header/refresh-header.uvue';
 import { finishPullRefresh, refreshTimeLabel } from '../../common/refresh.uts';
 import { OrderLine, CustomerOrder, fetchOrder, fetchPickupCode, fetchPickupQr, fetchOrderPayment, payOrder, cancelOrder, cleanupOrderCart, orderPayload, parseOrder } from '../../api/order.uts';
-import { addToCart } from '../../api/cart.uts';
+import { ReorderOutcome, createReorderRequestId, reorderOrder } from '../../common/reorder.uts';
 import { fetchMyBalance, walletPayload } from '../../api/wallet.uts';
 import { HttpResult } from '../../common/http.uts';
 import { jsonString, jsonNumber, jsonBoolean } from '../../common/json.uts';
@@ -101,9 +105,9 @@ let stopLiveOrders: (() => void) | null = null
 function stopOrderUpdates() {
     if (stopLiveOrders != null) { stopLiveOrders!(); stopLiveOrders = null }
 }
-const state = reactive({ windowLocation: '', reordering: false, reorderMessage: '', contacting: false, paymentDeadlineKnown: false, paymentExpired: false, remainingPaymentText: '--:--', reviewStatusReady: false, orderReviewed: false, orderReviewComplete: false, pickupCode: '', pickupLoading: false, pickupError: '', pickupQr: '', pickupQrLoading: false, pickupQrError: '', refreshing: false, currentRefreshTime: '', balanceLoading: false, cleanupLoading: false, statusBarHeight: 0, orderId: 0, userUuid: '', order: null as CustomerOrder | null, loading: false, paying: false, cancelling: false, cancelConfirm: false, errorText: '', balanceReady: false, balanceText: '--', payPasswordSet: false, payPassword: '', paymentExpanded: false, paymentReady: false, paymentSuccess: false, paymentUncertain: false, cleanupMessage: '' })
+const state = reactive({ windowLocation: '', reordering: false, reorderMessage: '', contacting: false, paymentDeadlineKnown: false, paymentExpired: false, remainingPaymentText: '--:--', reviewStatusReady: false, orderReviewed: false, orderReviewComplete: false, pickupCode: '', pickupLoading: false, pickupError: '', pickupQr: '', pickupQrLoading: false, pickupQrError: '', refreshing: false, currentRefreshTime: '', balanceLoading: false, cleanupLoading: false, statusBarHeight: 0, orderId: 0, userUuid: '', order: null as CustomerOrder | null, loading: false, paying: false, cancelling: false, cancelConfirm: false, replaceConfirm: false, replaceConfirmMessage: '', partialConfirm: false, partialMessage: '', pendingWindowId: 0, pendingWindowName: '', errorText: '', balanceReady: false, balanceText: '--', payPasswordSet: false, payPassword: '', paymentExpanded: false, paymentReady: false, paymentSuccess: false, paymentUncertain: false, cleanupMessage: '' })
 
-const { windowLocation, reordering, reorderMessage, contacting, paymentDeadlineKnown, paymentExpired, remainingPaymentText, reviewStatusReady, orderReviewed, orderReviewComplete, pickupCode, pickupLoading, pickupError, pickupQr, pickupQrLoading, pickupQrError, refreshing, currentRefreshTime, balanceLoading, cleanupLoading, statusBarHeight, orderId, userUuid, order, loading, paying, cancelling, cancelConfirm, errorText, balanceReady, balanceText, payPasswordSet, payPassword, paymentExpanded, paymentReady, paymentSuccess, paymentUncertain, cleanupMessage } = toRefs(state)
+const { windowLocation, reordering, reorderMessage, contacting, paymentDeadlineKnown, paymentExpired, remainingPaymentText, reviewStatusReady, orderReviewed, orderReviewComplete, pickupCode, pickupLoading, pickupError, pickupQr, pickupQrLoading, pickupQrError, refreshing, currentRefreshTime, balanceLoading, cleanupLoading, statusBarHeight, orderId, userUuid, order, loading, paying, cancelling, cancelConfirm, errorText, balanceReady, balanceText, payPasswordSet, payPassword, paymentExpanded, paymentReady, paymentSuccess, paymentUncertain, cleanupMessage, replaceConfirm, replaceConfirmMessage, partialConfirm, partialMessage, pendingWindowId, pendingWindowName } = toRefs(state)
 /** 已批准退款的份数不再履约，全部获批时隐藏旧取餐码，最终权限仍由后端核销条件保证。 */
 const canPickup = computed((): boolean => state.order != null && ['已支付', '制作中', '待取货'].includes(state.order!.status) && state.order!.items.some((item: OrderLine): boolean => item.fulfillableQuantity > 0))
 /**
@@ -220,80 +224,124 @@ function openRecharge() {
 }
 
 /**
- * 把订单明细保存的规格键还原为购物车加购所需的选项编号。
+ * 再来一单：由服务端按订单快照整体替换本窗口购物车，再进入确认订单页。
  *
- * 订单只保存规范键（无规格为 base，其余为升序选项编号以短横线连接），
- * 购物车接口要求提交编号数组；这里只在本地做格式还原，绝不按规格名称猜测。
- * 返回 null 表示快照不符合规范，调用方应跳过该项并如实提示，
- * 不能静默按无规格加购，否则会把错误菜品和价格带进购物车。
- */
-function selectionOptionIds(selectionKey: string): Array<number> | null {
-    if (selectionKey == 'base') return []
-    const parts = selectionKey.split('-')
-    if (parts.length == 0 || parts.length > 10) return null
-    const ids: Array<number> = []
-    let previous = 0
-    for (let i = 0; i < parts.length; i++) {
-        if (!/^[1-9][0-9]*$/.test(parts[i])) return null
-        const id = Number(parts[i])
-        if (!Number.isSafeInteger(id) || id <= previous) return null
-        previous = id
-        ids.push(id)
-    }
-    return ids
-}
-
-/**
- * 再来一单：按当前订单快照把菜品重新加入同一窗口购物车，再进入确认订单页。
+ * 与旧实现的差别不是优化，而是语义变化：
+ * - 购物车从「逐项累加」改为「整体替换」。替换后结算页只会出现这一单的菜，
+ *   不会叠加学生之前在该窗口挑的菜——那会让他多买、多付钱；
+ * - 从 N 次加购请求改为 1 次，且清空旧行与写入新行在服务端同一段脚本内完成，
+ *   不会因为中途断网留下半单。
  *
- * 设计要点：
- * - 购物车加购接口是「累加」语义，并且每次都会由商品服务重新核价、校验窗口与规格，
- *   因此这里逐项串行提交；并发提交无法定位具体哪一项失效，也更容易在服务端触发限流。
- * - 历史菜品可能已下架或规格已调整，允许部分成功：成功的菜品继续进入确认页，
- *   失败的项只做计数提示，不因一项失效阻断整单。
- * - 全部失败时不跳转，避免把学生带到空购物车；保留失败原因供其决定是否去店铺重选。
- * - 每次请求前后都校验页面可见性与登录账号，离开页面或切换账号后不再写入购物车，
- *   也不使用旧账号的响应做跳转。
+ * 页面只负责服务端做不到的两件事：弹确认框、跳转结算页。
+ * 菜品、数量与规格一律由服务端从订单读取，这里不再反解规格键，也不提交任何菜品数据。
+ *
+ * 每次请求前后都校验页面可见性与登录账号，离开页面或切换账号后不再写入购物车，
+ * 也不使用旧账号的响应做跳转。
  */
 async function reorder(): Promise<void> {
     if (state.reordering || state.loading || state.paying || state.cancelling || !canReorder.value) return
     const order = state.order
     if (order == null) return
     const owner = currentUser()?.userUuid ?? ''
+    const orderId = state.orderId
     state.reordering = true
     state.reorderMessage = ''
-    let added = 0
-    let failed = 0
-    let firstFailure = ''
     try {
-        for (let i = 0; i < order.items.length; i++) {
-            if (!pickupPageVisible || currentUser()?.userUuid != owner) return
-            const item = order.items[i]
-            const optionIds = selectionOptionIds(item.selectionKey)
-            if (optionIds == null) {
-                failed++
-                if (firstFailure.length == 0) firstFailure = item.productName + ' 的规格信息异常，请到店铺重新选择'
-                continue
-            }
-            const result = await addToCart(order.windowId, item.productId, item.quantity, optionIds)
-            if (result.ok) {
-                added++
-            } else {
-                failed++
-                if (firstFailure.length == 0) firstFailure = result.message.length > 0 ? result.message : item.productName + ' 暂不可售'
-            }
-        }
+        // 首次调用一律 confirmed=false：是否要确认由服务端按购物车真实内容判定，
+        // 前端手里的购物车列表可能是旧的，自行判断会出现"以为空车、实际被清空"。
+        const outcome = await reorderOrder(orderId, createReorderRequestId(), false)
+        if (!pickupPageVisible || currentUser()?.userUuid != owner) return
+        applyReorderOutcome(outcome, order.windowId, order.windowName)
     } finally {
         state.reordering = false
     }
-    if (!pickupPageVisible || currentUser()?.userUuid != owner) return
-    if (added == 0) {
-        state.reorderMessage = firstFailure.length > 0 ? firstFailure : '所选菜品暂不可售，请到店铺重新选择'
+}
+
+/**
+ * 把结果状态落到页面：只做提示、弹窗与跳转。
+ *
+ * @param outcome 编排层返回的状态
+ * @param windowId 订单窗口，用于服务端未返回窗口时的兜底
+ * @param windowName 窗口名称，仅用于结算页标题展示
+ */
+function applyReorderOutcome(outcome: ReorderOutcome, windowId: number, windowName: string) {
+    if (outcome.state == 'needConfirm') {
+        // 服务端此时没有改动购物车；学生拒绝就等于什么都没发生。
+        state.replaceConfirmMessage = outcome.message
+        state.pendingWindowId = windowId
+        state.pendingWindowName = windowName
+        state.replaceConfirm = true
         return
     }
-    // 部分成功时先说明差异再跳转，学生仍可在确认页调整数量或删除失效菜品。
-    if (failed > 0) toast('已加入 ' + added + ' 件，' + failed + ' 件暂不可售')
-    uni.navigateTo({ url: '/pages/order/confirm?windowId=' + order.windowId + '&windowName=' + encodeURIComponent(order.windowName) })
+    if (outcome.state == 'none' || outcome.state == 'failed') {
+        // 一道菜都没加入时购物车保持原样，留在原页说明原因，不把学生带到空购物车。
+        state.reorderMessage = outcome.message
+        return
+    }
+    if (outcome.state == 'partial') {
+        const summary = outcome.failedSummary.length > 0 ? outcome.failedSummary : outcome.message
+        state.partialMessage = outcome.priceChangedCount > 0
+            ? summary + '\n部分菜品价格有变动，以结算页为准。'
+            : summary
+        state.pendingWindowId = outcome.windowId > 0 ? outcome.windowId : windowId
+        state.pendingWindowName = windowName
+        state.partialConfirm = true
+        return
+    }
+    goCheckout(outcome.windowId > 0 ? outcome.windowId : windowId, windowName, outcome.priceChangedCount)
+}
+
+/**
+ * 学生确认替换后重提。
+ *
+ * 必须换新的 requestId：复用旧值会命中服务端 60 秒幂等缓存，拿回同一个"需确认"，
+ * 表现为"点了替换却什么都没发生"。
+ */
+async function confirmReplace(): Promise<void> {
+    if (state.reordering) return
+    const owner = currentUser()?.userUuid ?? ''
+    const orderId = state.orderId
+    state.replaceConfirm = false
+    state.reordering = true
+    state.reorderMessage = ''
+    try {
+        const outcome = await reorderOrder(orderId, createReorderRequestId(), true)
+        if (!pickupPageVisible || currentUser()?.userUuid != owner) return
+        applyReorderOutcome(outcome, state.pendingWindowId, state.pendingWindowName)
+    } finally {
+        state.reordering = false
+    }
+}
+
+/** 学生不同意替换：不写任何数据，购物车保持原样。 */
+function cancelReplace() {
+    state.replaceConfirm = false
+}
+
+/** 部分失败后仍去结算。 */
+function continueToCheckout() {
+    state.partialConfirm = false
+    goCheckout(state.pendingWindowId, state.pendingWindowName, 0)
+}
+
+/** 部分失败后留在原页，学生可自行去店铺重选。 */
+function cancelPartial() {
+    state.partialConfirm = false
+}
+
+/**
+ * 跳转结算页。
+ *
+ * 价格变动只在跳转前用一句话点明：结算页会按服务端当前价重新展示，这里的提示只是
+ * 防止学生按旧价预期付款，不承担计价职责。
+ *
+ * @param windowId 订单窗口
+ * @param windowName 窗口名称
+ * @param priceChangedCount 与订单快照单价不一致的行数
+ */
+function goCheckout(windowId: number, windowName: string, priceChangedCount: number) {
+    if (priceChangedCount > 0) toast('部分菜品价格有变动，以结算页为准')
+    uni.navigateTo({ url: '/pages/order/confirm?windowId=' + windowId + '&windowName=' + encodeURIComponent(windowName) })
 }
 
 function openPassword() {

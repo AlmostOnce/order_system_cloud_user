@@ -27,6 +27,8 @@
                 <view class="order-list-top order-list-bottom">
                     <text v-if="item.status == '待支付'" class="order-list-pay" @click.stop="payNow(item.orderId)">去支付</text>
                     <text v-else class="account-muted">{{ item.status == '已完成' ? '查看详情与评价' : '查看订单详情' }}</text>
+                    <!-- 再来一单不需要列表返回菜品明细：服务端按订单号读取快照，因此列表页可直接提供入口。 -->
+                    <text v-if="item.status != '待支付'" class="order-list-reorder" :class="reorderOrderId > 0 ? 'account-disabled' : ''" @click.stop="reorderFromList(item)">{{ reorderOrderId == item.orderId ? '正在加入…' : '再来一单' }}</text>
                     <text class="order-total-price">实付 ¥{{ item.payableAmount.toFixed(2) }}</text>
                 </view>
                 </view>
@@ -35,12 +37,16 @@
                 </view>
             <text v-if="loading" class="account-note">正在获取订单…</text>
             <text v-if="loadingMore" class="order-page-hint">正在加载更多…</text>
-            <text v-if="!loading && !loadingMore && !hasMore && orders.length > 0 && errorText.length == 0" class="order-page-hint">已显示全部订单</text><text v-if="errorText.length > 0" class="account-error">{{ errorText }}</text>
+            <text v-if="!loading && !loadingMore && !hasMore && orders.length > 0 && errorText.length == 0" class="order-page-hint">已显示全部订单</text><text v-if="errorText.length > 0" class="account-error">{{ errorText }}</text><text v-if="reorderMessage.length > 0" class="account-error">{{ reorderMessage }}</text>
             </view>
     <view slot="refresher" class="native-refresh-slot">
                 <refresh-header :refreshing="refreshing" :current-refresh-time="currentRefreshTime"></refresh-header>
             </view>
         </scroll-view>
+        <!-- 替换确认：服务端判定本窗口购物车非空时返回，此时购物车尚未被改动。 -->
+        <confirm-dialog v-if="replaceConfirm" title="替换购物车？" :message="replaceConfirmMessage" cancel-text="取消" confirm-text="替换" :busy="reorderOrderId > 0" busy-text="正在替换…" @cancel="cancelReplace" @confirm="confirmReplace" />
+        <!-- 部分失败确认：列出未加入的菜品与原因，是否仍去结算由学生决定。 -->
+        <confirm-dialog v-if="partialConfirm" title="部分菜品未加入" :message="partialMessage" cancel-text="取消" confirm-text="继续结算" :busy="false" @cancel="cancelPartial" @confirm="continueToCheckout" />
     </view>
 </template>
 <script setup lang="uts">
@@ -52,6 +58,8 @@ import { finishPullRefresh, refreshTimeLabel } from '../../common/refresh.uts';
 import { normalizeOrderStatusFilter } from '../../common/order-navigation.uts';
 import { CustomerOrder, fetchOrders, parseOrderPage } from '../../api/order.uts';
 import { toast } from '../../common/feedback.uts';
+import ConfirmDialog from '../../components/confirm-dialog/confirm-dialog.uvue';
+import { ReorderOutcome, createReorderRequestId, reorderOrder } from '../../common/reorder.uts';
 import { currentUser } from '../../store/auth.uts';
 import { readCheckout } from '../../common/checkout.uts';
 import { accountDate, backToAccount } from '../../common/account.uts';
@@ -68,9 +76,9 @@ let stopLiveOrders: (() => void) | null = null
 function stopOrderUpdates() {
     if (stopLiveOrders != null) { stopLiveOrders!(); stopLiveOrders = null }
 }
-const state = reactive({ clockNow: Date.now(), receivedAt: Date.now(), serverClockOffset: 0, paymentTexts: initialPaymentTexts, userUuid: '', nextCursor: '', hasMore: false, loadingMore: false, refreshing: false, currentRefreshTime: '', selectedStatus: 'all', filterTabs: initialFilterTabs, statusBarHeight: 0, orders: initialOrders, loading: false, errorText: '', pendingWindowId: 0 })
+const state = reactive({ clockNow: Date.now(), receivedAt: Date.now(), serverClockOffset: 0, paymentTexts: initialPaymentTexts, userUuid: '', nextCursor: '', hasMore: false, loadingMore: false, refreshing: false, currentRefreshTime: '', selectedStatus: 'all', filterTabs: initialFilterTabs, statusBarHeight: 0, orders: initialOrders, loading: false, errorText: '', pendingWindowId: 0, reorderOrderId: 0, reorderMessage: '', replaceConfirm: false, replaceConfirmMessage: '', replaceWindowId: 0, replaceWindowName: '', replaceReorderId: 0, partialConfirm: false, partialMessage: '', partialWindowId: 0, partialWindowName: '' })
 
-const { loadingMore, hasMore, refreshing, currentRefreshTime, selectedStatus, filterTabs, statusBarHeight, orders, loading, errorText, pendingWindowId } = toRefs(state)
+const { loadingMore, hasMore, refreshing, currentRefreshTime, selectedStatus, filterTabs, statusBarHeight, orders, loading, errorText, pendingWindowId, reorderOrderId, reorderMessage, replaceConfirm, replaceConfirmMessage, replaceWindowId, replaceWindowName, replaceReorderId, partialConfirm, partialMessage, partialWindowId, partialWindowName } = toRefs(state)
 
 const pageTitle = computed((): string => {
     if (state.selectedStatus == 'pending')
@@ -215,6 +223,112 @@ function payNow(id: number) {
 
 function resume() {
     uni.navigateTo({ url: '/pages/order/confirm?windowId=' + state.pendingWindowId });
+}
+
+/**
+ * 列表页再来一单：服务端按订单号读取快照并替换该窗口购物车，列表无需先取详情。
+ *
+ * 与详情页共用同一套编排（common/reorder.uts），差异只在这个入口没有菜品明细，
+ * 也不需要它——菜品一律由服务端从订单读取。
+ *
+ * 同一时刻只允许一个订单在执行：reorderOrderId 既是忙碌标记，也用于按钮文案切换。
+ */
+async function reorderFromList(item: CustomerOrder): Promise<void> {
+    if (state.reorderOrderId > 0) return
+    const owner = currentUser()?.userUuid ?? ''
+    if (owner.length == 0) return
+    state.reorderOrderId = item.orderId
+    state.reorderMessage = ''
+    try {
+        const outcome = await reorderOrder(item.orderId, createReorderRequestId(), false)
+        if (!listVisible || currentUser()?.userUuid != owner) return
+        applyListOutcome(outcome, item.windowId, item.windowName)
+    } finally {
+        state.reorderOrderId = 0
+    }
+}
+
+/**
+ * 把结果状态落到列表页：只做提示、弹窗与跳转。
+ *
+ * @param outcome 编排层返回的状态
+ * @param windowId 订单窗口，服务端未返回时兜底
+ * @param windowName 窗口名称，仅用于结算页标题
+ */
+function applyListOutcome(outcome: ReorderOutcome, windowId: number, windowName: string) {
+    if (outcome.state == 'needConfirm') {
+        // 服务端此时没有改动购物车，学生取消就等于什么都没发生。
+        state.replaceConfirmMessage = outcome.message
+        state.replaceWindowId = windowId
+        state.replaceWindowName = windowName
+        state.replaceReorderId = state.reorderOrderId
+        state.replaceConfirm = true
+        return
+    }
+    if (outcome.state == 'none' || outcome.state == 'failed') {
+        state.reorderMessage = outcome.message
+        return
+    }
+    if (outcome.state == 'partial') {
+        const summary = outcome.failedSummary.length > 0 ? outcome.failedSummary : outcome.message
+        state.partialMessage = outcome.priceChangedCount > 0
+            ? summary + '\n部分菜品价格有变动，以结算页为准。'
+            : summary
+        state.partialWindowId = outcome.windowId > 0 ? outcome.windowId : windowId
+        state.partialWindowName = windowName
+        state.partialConfirm = true
+        return
+    }
+    goReorderCheckout(outcome.windowId > 0 ? outcome.windowId : windowId, windowName, outcome.priceChangedCount)
+}
+
+/**
+ * 学生确认替换后重提；必须换新的 requestId，否则会命中服务端幂等缓存拿回同一个确认。
+ */
+async function confirmReplace(): Promise<void> {
+    if (state.reorderOrderId > 0) return
+    const owner = currentUser()?.userUuid ?? ''
+    const orderId = state.replaceReorderId
+    if (orderId < 1) { state.replaceConfirm = false; return }
+    state.replaceConfirm = false
+    state.reorderMessage = ''
+    // 忙碌标记沿用订单号，按钮文案与详情页保持一致（正在加入…）。
+    state.reorderOrderId = orderId
+    try {
+        const outcome = await reorderOrder(orderId, createReorderRequestId(), true)
+        if (!listVisible || currentUser()?.userUuid != owner) return
+        applyListOutcome(outcome, state.replaceWindowId, state.replaceWindowName)
+    } finally {
+        state.reorderOrderId = 0
+    }
+}
+
+/** 学生不同意替换：不写任何数据，购物车保持原样。 */
+function cancelReplace() {
+    state.replaceConfirm = false
+}
+
+/** 部分失败后仍去结算。 */
+function continueToCheckout() {
+    state.partialConfirm = false
+    goReorderCheckout(state.partialWindowId, state.partialWindowName, 0)
+}
+
+/** 部分失败后留在列表页，学生可自行去店铺重选。 */
+function cancelPartial() {
+    state.partialConfirm = false
+}
+
+/**
+ * 跳转结算页；价格有变动时先点明一句，避免学生按旧价预期付款。
+ *
+ * @param windowId 订单窗口
+ * @param windowName 窗口名称
+ * @param priceChangedCount 与订单快照单价不一致的行数
+ */
+function goReorderCheckout(windowId: number, windowName: string, priceChangedCount: number) {
+    if (priceChangedCount > 0) toast('部分菜品价格有变动，以结算页为准')
+    uni.navigateTo({ url: '/pages/order/confirm?windowId=' + windowId + '&windowName=' + encodeURIComponent(windowName) })
 }
 
 /** 判断异步响应是否仍属于当前页面、账号及筛选；离页和切换筛选均递增代次。 */
