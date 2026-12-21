@@ -1,11 +1,46 @@
 import { httpPost, HttpResult } from '../common/http.uts'
-import { jsonNumber, jsonObject, jsonString } from '../common/json.uts'
+import { jsonArray, jsonNumber, jsonObject, jsonString } from '../common/json.uts'
 import { parseJsonObject } from '../common/json.uts'
 import { API_BASE_URL } from '../common/config.uts'
 import { getAccessToken } from '../common/storage.uts'
 
-/** 助手回答关联调用编号，编号缺失时仍展示回答，隐藏反馈按钮。 */
-export type AssistantAnswer = { answer: string, conversationId: string, invocationId: number }
+/** 菜品导航卡片，价格只用于展示，实际点餐由菜单重新校验。 */
+export type AssistantMenuCard = {
+    productId: number, windowId: number, restaurantId: number,
+    productName: string, windowName: string, restaurantName: string,
+    price: number, imageUrl: string, description: string
+}
+
+/** 助手回答关联调用编号与菜品卡片，缺失字段兼容旧版服务。 */
+export type AssistantAnswer = {
+    answer: string, conversationId: string, invocationId: number, cards: Array<AssistantMenuCard>
+}
+
+/**
+ * 解析结束事件或普通响应中的卡片。定位字段或名称缺失时跳过，避免跳转到无效菜单。
+ * @param payload 回答对象
+ * @return 有效卡片，字段缺失时返回空数组
+ */
+function parseCards(payload: UTSJSONObject): Array<AssistantMenuCard> {
+    const list = jsonArray(payload, 'cards')
+    const cards: Array<AssistantMenuCard> = []
+    if (list == null) return cards
+    for (let i = 0; i < list.length && cards.length < 5; i++) {
+        const item = list[i] as UTSJSONObject
+        if (item == null) continue
+        const productId = jsonNumber(item, 'productId') ?? 0
+        const windowId = jsonNumber(item, 'windowId') ?? 0
+        const productName = jsonString(item, 'productName') ?? ''
+        if (productId <= 0 || windowId <= 0 || productName.length == 0) continue
+        cards.push({
+            productId: productId, windowId: windowId, restaurantId: jsonNumber(item, 'restaurantId') ?? 0,
+            productName: productName, windowName: jsonString(item, 'windowName') ?? '',
+            restaurantName: jsonString(item, 'restaurantName') ?? '', price: jsonNumber(item, 'price') ?? 0,
+            imageUrl: jsonString(item, 'imageUrl') ?? '', description: jsonString(item, 'description') ?? ''
+        })
+    }
+    return cards
+}
 
 /** 沿用统一请求层，失败结果交由页面展示。 */
 export function askAssistant(message: string, conversationId: string): Promise<HttpResult> {
@@ -19,7 +54,7 @@ export function parseAssistantAnswer(result: HttpResult): AssistantAnswer | null
     const answer = jsonString(data, 'answer') ?? ''
     const conversationId = jsonString(data, 'conversationId') ?? ''
     if (answer.length == 0 || conversationId.length == 0) return null
-    return { answer: answer, conversationId: conversationId, invocationId: jsonNumber(data, 'invocationId') ?? 0 }
+    return { answer: answer, conversationId: conversationId, invocationId: jsonNumber(data, 'invocationId') ?? 0, cards: parseCards(data) }
 }
 
 /** 同一次回答重复评价会更新已有记录，失败时保留页面原评价。 */
@@ -78,7 +113,8 @@ export function streamAssistant(message: string, conversationId: string,
                     const text = jsonString(payload, 'answer') ?? ''
                     const id = jsonString(payload, 'conversationId') ?? ''
                     if (text.length > 0 && id.length > 0) {
-                        answer = { answer: text, conversationId: id, invocationId: jsonNumber(payload, 'invocationId') ?? 0 }
+                        // 卡片只在 done 到达后展示，正文增量仍按原有方式输出。
+                        answer = { answer: text, conversationId: id, invocationId: jsonNumber(payload, 'invocationId') ?? 0, cards: parseCards(payload) }
                     }
                 }
             }

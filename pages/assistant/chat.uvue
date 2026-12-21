@@ -11,6 +11,19 @@
                     <view class="assistant-bubble" :class="item.fromUser ? 'assistant-user' : 'assistant-answer'">
                         <text class="assistant-text">{{ item.text }}</text>
                     </view>
+                    <view v-if="!item.fromUser && item.cards.length > 0" class="assistant-cards">
+                        <view v-for="card in item.cards" :key="card.windowId + ':' + card.productId"
+                            class="assistant-card" hover-class="assistant-card-pressed" @click="openCard(card)">
+                            <view class="assistant-card-image">
+                                <business-image :src="card.imageUrl" kind="product" :preview="false"></business-image>
+                            </view>
+                            <view class="assistant-card-body">
+                                <text class="assistant-card-name">{{ card.productName }}</text>
+                                <text class="assistant-card-window">{{ card.restaurantName }} {{ card.windowName }}</text>
+                                <text class="assistant-card-price">¥{{ formatPrice(card.price) }}</text>
+                            </view>
+                        </view>
+                    </view>
                     <view v-if="!item.fromUser && item.invocationId > 0" class="assistant-ratings">
                         <text class="assistant-rating" :class="item.rating == 1 ? 'selected' : ''"
                             @click="rate(item.id, 1)">赞</text>
@@ -32,10 +45,11 @@
 
 <script setup lang="uts">
 import { ref } from 'vue'
-import { streamAssistant, submitAssistantFeedback } from '../../api/ai-assistant.uts'
+import { streamAssistant, submitAssistantFeedback, AssistantMenuCard } from '../../api/ai-assistant.uts'
+import BusinessImage from '../../components/business-image/business-image.uvue'
 
 /** 每条回答保留调用编号，只有成功生成的回答允许评价。 */
-type Message = { id: number, text: string, fromUser: boolean, invocationId: number, rating: number }
+type Message = { id: number, text: string, fromUser: boolean, invocationId: number, rating: number, cards: Array<AssistantMenuCard> }
 const statusBarHeight = uni.getSystemInfoSync().statusBarHeight ?? 0
 const messages = ref<Array<Message>>([])
 const draft = ref('')
@@ -53,17 +67,25 @@ function scrollBottom(): void {
 }
 function goBack(): void { uni.navigateBack() }
 
+/** 按搜索页的定位参数进入档口菜单，菜单页负责刷新商品状态。 */
+function openCard(card: AssistantMenuCard): void {
+    uni.navigateTo({ url: '/pages/menu/menu?windowId=' + card.windowId + '&productId=' + card.productId })
+}
+
+/** 与搜索页一致，价格固定展示两位小数。 */
+function formatPrice(value: number): string { return value.toFixed(2) }
+
 /** 每次只发送一轮，失败时保留问题供用户重新输入。 */
 async function send(): Promise<void> {
     const question = draft.value.trim()
     if (sending.value || question.length == 0) return
     sending.value = true
     errorText.value = ''
-    messages.value.push({ id: nextId++, text: question, fromUser: true, invocationId: 0, rating: 0 })
+    messages.value.push({ id: nextId++, text: question, fromUser: true, invocationId: 0, rating: 0, cards: [] })
     draft.value = ''
     scrollBottom()
     const answerId = nextId++
-    messages.value.push({ id: answerId, text: '', fromUser: false, invocationId: 0, rating: 0 })
+    messages.value.push({ id: answerId, text: '', fromUser: false, invocationId: 0, rating: 0, cards: [] })
     const answer = await streamAssistant(question, conversationId, (text: string) => {
         const item = messages.value.find((message: Message): boolean => message.id == answerId)
         if (item != null) item.text += text
@@ -72,7 +94,7 @@ async function send(): Promise<void> {
     if (answer != null) {
         conversationId = answer.conversationId
         const item = messages.value.find((message: Message): boolean => message.id == answerId)
-        if (item != null) { item.text = answer.answer; item.invocationId = answer.invocationId }
+        if (item != null) { item.text = answer.answer; item.invocationId = answer.invocationId; item.cards = answer.cards }
     } else {
         // 断流时保留已收到的正文，未完成的回答不开放评价。
         errorText.value = '对话未完成，请重试'
@@ -111,6 +133,14 @@ async function rate(id: number, rating: number): Promise<void> {
 .assistant-user { align-self: flex-end; background-color: #f4d5b8; }
 .assistant-answer { align-self: flex-start; background-color: #ffffff; }
 .assistant-text { color: #392b23; font-size: 15px; line-height: 23px; }
+.assistant-cards { align-self: flex-start; max-width: 88%; margin-top: 8px; }
+.assistant-card { flex-direction: row; align-items: center; background-color: #ffffff; border: 1px solid #eedfd3; border-radius: 12px; padding: 8px; margin-bottom: 8px; }
+.assistant-card-pressed { background-color: #f7eee7; transform: scale(0.98); }
+.assistant-card-image { width: 56px; height: 56px; border-radius: 8px; overflow: hidden; }
+.assistant-card-body { flex: 1; margin-left: 10px; }
+.assistant-card-name { color: #392b23; font-size: 15px; font-weight: 600; lines: 1; text-overflow: ellipsis; }
+.assistant-card-window { color: #735c4c; font-size: 12px; lines: 1; text-overflow: ellipsis; }
+.assistant-card-price { color: #a34e17; font-size: 14px; font-weight: 600; }
 .assistant-ratings { flex-direction: row; margin-top: 6px; }
 .assistant-rating { padding: 5px 12px; color: #735c4c; font-size: 13px; }
 .selected { color: #a34e17; font-weight: 600; }
