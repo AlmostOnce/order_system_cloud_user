@@ -1,0 +1,87 @@
+import { httpPost, HttpResult } from '../common/http.uts'
+import { jsonNumber, jsonObject, jsonString } from '../common/json.uts'
+import { parseJsonObject } from '../common/json.uts'
+import { API_BASE_URL } from '../common/config.uts'
+import { getAccessToken } from '../common/storage.uts'
+
+/** 助手回答关联调用编号，编号缺失时仍展示回答，隐藏反馈按钮。 */
+export type AssistantAnswer = { answer: string, conversationId: string, invocationId: number }
+
+/** 沿用统一请求层，失败结果交由页面展示。 */
+export function askAssistant(message: string, conversationId: string): Promise<HttpResult> {
+    return httpPost('/ai/chat', { message: message, conversationId: conversationId.length > 0 ? conversationId : null }, true)
+}
+
+/** 从统一响应提取完整回答与会话编号，异常响应不生成可评价记录。 */
+export function parseAssistantAnswer(result: HttpResult): AssistantAnswer | null {
+    const data = result.ok && result.data != null ? jsonObject(result.data, 'data') : null
+    if (data == null) return null
+    const answer = jsonString(data, 'answer') ?? ''
+    const conversationId = jsonString(data, 'conversationId') ?? ''
+    if (answer.length == 0 || conversationId.length == 0) return null
+    return { answer: answer, conversationId: conversationId, invocationId: jsonNumber(data, 'invocationId') ?? 0 }
+}
+
+/** 同一次回答重复评价会更新已有记录，失败时保留页面原评价。 */
+export function submitAssistantFeedback(invocationId: number, rating: number): Promise<HttpResult> {
+    return httpPost('/ai/feedback', { invocationId: invocationId, rating: rating }, true)
+}
+
+/**
+ * 接收 SSE 正文增量。按完整事件边界解码，避免网络分片切断中文 UTF-8 字节。
+ * 收到 done 后返回完整回答元数据，断流或错误返回 null，调用方保留已显示的内容。
+ */
+export function streamAssistant(message: string, conversationId: string,
+    onText: (text: string) => void): Promise<AssistantAnswer | null> {
+    return new Promise<AssistantAnswer | null>((resolve) => {
+        const bytes: Array<number> = []
+        let answer: AssistantAnswer | null = null
+        const header: UTSJSONObject = { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' }
+        const token = getAccessToken()
+        if (token.length > 0) header['Authorization'] = 'Bearer ' + token
+        const task = uni.request<ArrayBuffer>({
+            url: API_BASE_URL + '/ai/chat/stream',
+            method: 'POST',
+            header: header,
+            data: { message: message, conversationId: conversationId.length > 0 ? conversationId : null },
+            responseType: 'arraybuffer',
+            enableChunked: true,
+            timeout: 135000,
+            success: (_res) => { resolve(answer) },
+            fail: (_err) => { resolve(null) }
+        })
+        task.onChunkReceived((chunk) => {
+            const incoming = new Uint8Array(chunk.data)
+            for (let i = 0; i < incoming.length; i++) {
+                bytes.push(incoming[i])
+                const n = bytes.length
+                const boundary = n >= 2 && bytes[n - 1] == 10 &&
+                    (bytes[n - 2] == 10 || (n >= 4 && bytes[n - 2] == 13 && bytes[n - 3] == 10 && bytes[n - 4] == 13))
+                if (!boundary) continue
+                const buffer = new Uint8Array(n)
+                for (let j = 0; j < n; j++) buffer[j] = bytes[j]
+                bytes.length = 0
+                const event = new TextDecoder().decode(buffer.buffer).replace(/\r/g, '')
+                let name = ''
+                let data = ''
+                const lines = event.split('\n')
+                for (let j = 0; j < lines.length; j++) {
+                    if (lines[j].startsWith('event:')) name = lines[j].substring(6).trim()
+                    if (lines[j].startsWith('data:')) data += lines[j].substring(5).trim()
+                }
+                const payload = parseJsonObject(data)
+                if (payload == null) continue
+                if (name == 'delta') {
+                    const text = jsonString(payload, 'text') ?? ''
+                    if (text.length > 0) onText(text)
+                } else if (name == 'done') {
+                    const text = jsonString(payload, 'answer') ?? ''
+                    const id = jsonString(payload, 'conversationId') ?? ''
+                    if (text.length > 0 && id.length > 0) {
+                        answer = { answer: text, conversationId: id, invocationId: jsonNumber(payload, 'invocationId') ?? 0 }
+                    }
+                }
+            }
+        })
+    })
+}

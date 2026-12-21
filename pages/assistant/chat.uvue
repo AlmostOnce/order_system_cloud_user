@@ -1,0 +1,123 @@
+<template>
+    <view class="assistant-page">
+        <view :style="'height:' + statusBarHeight + 'px'"></view>
+        <view class="assistant-nav">
+            <text class="assistant-back" @click="goBack">‹</text>
+            <text class="assistant-title">点餐助手</text>
+        </view>
+        <scroll-view class="assistant-scroll" direction="vertical" :scroll-into-view="bottomId">
+            <view class="assistant-messages">
+                <view v-for="item in messages" :key="item.id" class="assistant-message">
+                    <view class="assistant-bubble" :class="item.fromUser ? 'assistant-user' : 'assistant-answer'">
+                        <text class="assistant-text">{{ item.text }}</text>
+                    </view>
+                    <view v-if="!item.fromUser && item.invocationId > 0" class="assistant-ratings">
+                        <text class="assistant-rating" :class="item.rating == 1 ? 'selected' : ''"
+                            @click="rate(item.id, 1)">赞</text>
+                        <text class="assistant-rating" :class="item.rating == -1 ? 'selected' : ''"
+                            @click="rate(item.id, -1)">踩</text>
+                    </view>
+                </view>
+                <text v-if="sending" class="assistant-status">正在回答…</text>
+                <view id="assistant-bottom"></view>
+            </view>
+        </scroll-view>
+        <text v-if="errorText.length > 0" class="assistant-error">{{ errorText }}</text>
+        <view class="assistant-input">
+            <input class="assistant-field" v-model="draft" :maxlength="1000" placeholder="输入问题" @confirm="send" />
+            <text class="assistant-send" :class="sending ? 'disabled' : ''" @click="send">发送</text>
+        </view>
+    </view>
+</template>
+
+<script setup lang="uts">
+import { ref } from 'vue'
+import { streamAssistant, submitAssistantFeedback } from '../../api/ai-assistant.uts'
+
+/** 每条回答保留调用编号，只有成功生成的回答允许评价。 */
+type Message = { id: number, text: string, fromUser: boolean, invocationId: number, rating: number }
+const statusBarHeight = uni.getSystemInfoSync().statusBarHeight ?? 0
+const messages = ref<Array<Message>>([])
+const draft = ref('')
+const sending = ref(false)
+const ratingPending = ref(false)
+const errorText = ref('')
+const bottomId = ref('')
+let conversationId = ''
+let nextId = 1
+
+/** 重新设置滚动目标，让新消息进入可见区域。 */
+function scrollBottom(): void {
+    bottomId.value = ''
+    setTimeout(() => { bottomId.value = 'assistant-bottom' }, 30)
+}
+function goBack(): void { uni.navigateBack() }
+
+/** 每次只发送一轮，失败时保留问题供用户重新输入。 */
+async function send(): Promise<void> {
+    const question = draft.value.trim()
+    if (sending.value || question.length == 0) return
+    sending.value = true
+    errorText.value = ''
+    messages.value.push({ id: nextId++, text: question, fromUser: true, invocationId: 0, rating: 0 })
+    draft.value = ''
+    scrollBottom()
+    const answerId = nextId++
+    messages.value.push({ id: answerId, text: '', fromUser: false, invocationId: 0, rating: 0 })
+    const answer = await streamAssistant(question, conversationId, (text: string) => {
+        const item = messages.value.find((message: Message): boolean => message.id == answerId)
+        if (item != null) item.text += text
+        scrollBottom()
+    })
+    if (answer != null) {
+        conversationId = answer.conversationId
+        const item = messages.value.find((message: Message): boolean => message.id == answerId)
+        if (item != null) { item.text = answer.answer; item.invocationId = answer.invocationId }
+    } else {
+        // 断流时保留已收到的正文，未完成的回答不开放评价。
+        errorText.value = '对话未完成，请重试'
+        draft.value = question
+    }
+    sending.value = false
+    scrollBottom()
+}
+
+/** 评价成功后更新选中态，重复点击同一评价不发送请求。 */
+async function rate(id: number, rating: number): Promise<void> {
+    if (ratingPending.value) return
+    const item = messages.value.find((message: Message): boolean => message.id == id)
+    if (item == null || item.invocationId <= 0 || item.rating == rating) return
+    ratingPending.value = true
+    const result = await submitAssistantFeedback(item.invocationId, rating)
+    if (result.ok) {
+        item.rating = rating
+        uni.showToast({ title: '评价已提交', icon: 'none' })
+    } else {
+        uni.showToast({ title: result.message.length > 0 ? result.message : '评价失败，请重试', icon: 'none' })
+    }
+    ratingPending.value = false
+}
+</script>
+
+<style>
+.assistant-page { flex: 1; background-color: #fdf6f0; }
+.assistant-nav { height: 52px; flex-direction: row; align-items: center; padding: 0 16px; }
+.assistant-back { font-size: 30px; color: #593d2f; width: 38px; }
+.assistant-title { font-size: 18px; font-weight: 600; color: #38291f; }
+.assistant-scroll { flex: 1; }
+.assistant-messages { padding: 16px; }
+.assistant-message { margin-bottom: 14px; }
+.assistant-bubble { padding: 12px; border-radius: 14px; max-width: 88%; }
+.assistant-user { align-self: flex-end; background-color: #f4d5b8; }
+.assistant-answer { align-self: flex-start; background-color: #ffffff; }
+.assistant-text { color: #392b23; font-size: 15px; line-height: 23px; }
+.assistant-ratings { flex-direction: row; margin-top: 6px; }
+.assistant-rating { padding: 5px 12px; color: #735c4c; font-size: 13px; }
+.selected { color: #a34e17; font-weight: 600; }
+.assistant-status, .assistant-error { font-size: 13px; color: #795a46; padding: 8px; }
+.assistant-error { color: #a44232; }
+.assistant-input { flex-direction: row; align-items: center; padding: 12px 16px; background-color: #ffffff; }
+.assistant-field { flex: 1; height: 42px; background-color: #f7eee7; border-radius: 10px; padding: 0 10px; }
+.assistant-send { margin-left: 12px; color: #a34e17; font-size: 16px; }
+.disabled { color: #a99b90; }
+</style>
