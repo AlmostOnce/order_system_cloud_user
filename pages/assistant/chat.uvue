@@ -4,6 +4,7 @@
         <view class="assistant-nav">
             <text class="assistant-back" @click="goBack">‹</text>
             <text class="assistant-title">点餐助手</text>
+            <text class="assistant-clear" :class="clearing || sending ? 'disabled' : ''" @click="clearHistory">清空</text>
         </view>
         <scroll-view class="assistant-scroll" direction="vertical" :scroll-into-view="bottomId">
             <view class="assistant-messages">
@@ -45,7 +46,7 @@
 
 <script setup lang="uts">
 import { ref } from 'vue'
-import { streamAssistant, submitAssistantFeedback, AssistantMenuCard } from '../../api/ai-assistant.uts'
+import { streamAssistant, submitAssistantFeedback, clearAssistantHistory, AssistantMenuCard } from '../../api/ai-assistant.uts'
 import BusinessImage from '../../components/business-image/business-image.uvue'
 
 /** 每条回答保留调用编号，只有成功生成的回答允许评价。 */
@@ -54,6 +55,7 @@ const statusBarHeight = uni.getSystemInfoSync().statusBarHeight ?? 0
 const messages = ref<Array<Message>>([])
 const draft = ref('')
 const sending = ref(false)
+const clearing = ref(false)
 const ratingPending = ref(false)
 const errorText = ref('')
 const bottomId = ref('')
@@ -119,6 +121,37 @@ async function rate(id: number, rating: number): Promise<void> {
     }
     ratingPending.value = false
 }
+
+/** 清空全部对话历史：确认后同时清理服务端两侧数据并重置本地消息与会话标识。 */
+function clearHistory(): void {
+    if (clearing.value || sending.value) return
+    uni.showModal({
+        title: '清空对话历史',
+        content: '将同时清空消息页里的 AI 对话记录，且无法恢复。',
+        confirmText: '清空',
+        success: (res) => {
+            if (res.confirm) {
+                doClearHistory()
+            }
+        }
+    })
+}
+
+/** 调用清空接口，成功时重置本地状态，失败保留原消息并提示。 */
+async function doClearHistory(): Promise<void> {
+    clearing.value = true
+    errorText.value = ''
+    const result = await clearAssistantHistory()
+    if (result.ok) {
+        messages.value = []
+        conversationId = ''
+        bottomId.value = ''
+        uni.showToast({ title: '对话历史已清空', icon: 'none' })
+    } else {
+        uni.showToast({ title: result.message.length > 0 ? result.message : '清空失败，请重试', icon: 'none' })
+    }
+    clearing.value = false
+}
 </script>
 
 <style>
@@ -126,6 +159,7 @@ async function rate(id: number, rating: number): Promise<void> {
 .assistant-nav { height: 52px; flex-direction: row; align-items: center; padding: 0 16px; }
 .assistant-back { font-size: 30px; color: #593d2f; width: 38px; }
 .assistant-title { font-size: 18px; font-weight: 600; color: #38291f; }
+.assistant-clear { margin-left: auto; font-size: 14px; color: #a34e17; padding: 6px 4px; }
 .assistant-scroll { flex: 1; }
 .assistant-messages { padding: 16px; }
 .assistant-message { margin-bottom: 14px; }

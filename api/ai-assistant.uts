@@ -1,4 +1,4 @@
-import { httpPost, HttpResult } from '../common/http.uts'
+import { httpPost, httpDelete, HttpResult } from '../common/http.uts'
 import { jsonArray, jsonNumber, jsonObject, jsonString } from '../common/json.uts'
 import { parseJsonObject } from '../common/json.uts'
 import { API_BASE_URL } from '../common/config.uts'
@@ -60,6 +60,11 @@ export function parseAssistantAnswer(result: HttpResult): AssistantAnswer | null
 /** 同一次回答重复评价会更新已有记录，失败时保留页面原评价。 */
 export function submitAssistantFeedback(invocationId: number, rating: number): Promise<HttpResult> {
     return httpPost('/ai/feedback', { invocationId: invocationId, rating: rating }, true)
+}
+
+/** 清空当前学生的全部 AI 对话历史：服务端同时清理模型上下文与消息页记录。 */
+export function clearAssistantHistory(): Promise<HttpResult> {
+    return httpDelete('/ai/chat/history', true)
 }
 
 /**
