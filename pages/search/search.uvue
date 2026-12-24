@@ -132,7 +132,7 @@
 					<view class="list-tail">
 						<text v-if="loadingMore" class="list-tail-text">正在加载更多…</text>
 						<text v-else-if="errorText.length > 0" class="list-tail-text">加载更多失败，上拉重试</text>
-						<text v-else-if="items.length >= total" class="list-tail-text">已经到底啦</text>
+						<text v-else-if="!hasMore" class="list-tail-text">已经到底啦</text>
 					</view>
 				</view>
 			</view>
@@ -194,6 +194,8 @@ const state = reactive({
     page: 0,
     // 命中总数。
     total: 0,
+    // 是否还有下一页候选可加载；混合检索回查过滤后不再只靠 items.length >= total 判断。
+    hasMore: false,
     // 已加载的结果。
     items: initialItems,
     // 输入联想候选菜名，后端已按菜名去重。
@@ -204,7 +206,7 @@ const state = reactive({
     requestVersion: 0
 });
 
-const { statusBarHeight, entered, listReady, roleChecked, canSearch, history, historyEditing, historyClearConfirm, keyword, submittedKeyword, searching, loadingMore, errorText, total, items, suggestions, suggestVisible } = toRefs(state)
+const { statusBarHeight, entered, listReady, roleChecked, canSearch, history, historyEditing, historyClearConfirm, keyword, submittedKeyword, searching, loadingMore, errorText, total, hasMore, items, suggestions, suggestVisible } = toRefs(state)
 
 /** 联想输入的防抖计时器；大于 0 表示有等待中的请求。 */
 let suggestTimer = 0;
@@ -467,6 +469,7 @@ function runSearch(targetPage: number) {
         state.errorText = '';
         state.items = [];
         state.total = 0;
+        state.hasMore = false;
         state.page = 0;
         state.listReady = false;
     }
@@ -476,7 +479,8 @@ function runSearch(targetPage: number) {
     }
     // 重试第一页复用同一标识，后续分页传空值，避免失败重试或上拉被记作新搜索。
     const queryId = targetPage == 1 ? state.queryId : '';
-    searchProducts(state.submittedKeyword, targetPage, PAGE_SIZE, queryId).then((result: SearchProductsResult) => {
+    // 同时传 q 与 naturalQuery：q 保留关键词主路，naturalQuery 供服务端按开关启用查询理解或向量召回。
+    searchProducts(state.submittedKeyword, targetPage, PAGE_SIZE, queryId, state.submittedKeyword).then((result: SearchProductsResult) => {
         // 版本号不一致说明已有更新的搜索，本次结果作废。
         if (version != state.requestVersion) {
             return;
@@ -499,6 +503,7 @@ function runSearch(targetPage: number) {
         state.total = result.total;
         if (targetPage <= 1) {
             state.items = result.items;
+            state.hasMore = result.items.length > 0 && result.items.length < result.total;
             // 列表渲染完成后再切到「已就绪」，卡片才会依次浮入。
             setTimeout(() => {
                 state.listReady = true;
@@ -511,6 +516,9 @@ function runSearch(targetPage: number) {
             merged.push(result.items[i]);
         }
         state.items = merged;
+        // 实时回查可能过滤掉部分候选：一旦本页没有返回任何新增结果或累计数已达到总数即停止翻页，
+        // 避免在候选池尾部反复请求空页。
+        state.hasMore = result.items.length > 0 && merged.length < result.total;
     }).catch(() => {
         if (version != state.requestVersion) {
             return;
@@ -531,8 +539,8 @@ function loadMore() {
     if (state.submittedKeyword.length == 0 || state.items.length == 0 || state.total <= 0) {
         return;
     }
-    // 已加载数量达到总数时不再请求。
-    if (state.items.length >= state.total) {
+    // 已无更多候选时不再请求。
+    if (!state.hasMore) {
         return;
     }
     runSearch(state.page + 1);
@@ -560,6 +568,7 @@ function clearKeyword() {
     state.errorText = '';
     state.page = 0;
     state.total = 0;
+    state.hasMore = false;
     state.items = [];
     state.listReady = false;
 }

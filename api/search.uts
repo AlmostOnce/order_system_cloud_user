@@ -1,5 +1,5 @@
 import { httpGet, HttpResult } from '../common/http.uts'
-import { jsonObject, jsonArray, jsonString, jsonNumber } from '../common/json.uts'
+import { jsonObject, jsonArray, jsonString, jsonNumber, jsonBoolean } from '../common/json.uts'
 /**
  * 菜品搜索服务接口定义。
  *
@@ -54,37 +54,49 @@ export type SearchProductsResult = {
     total: number
     /** 当前页的搜索结果。 */
     items: SearchProductItem[]
+    /** 服务端实际检索模式（KEYWORD / INTENT / HYBRID / 降级模式）；失败或旧后端未返回时为占位值。 */
+    searchMode: string
+    /** 服务端本次是否发生语义链路降级；仅用于本地观测，不在页面堆叠说明文案。 */
+    degraded: boolean
 }
 
 /**
- * 按关键词搜索菜品。
+ * 按关键词与自然语言查询搜索菜品。
+ *
+ * <p>keyword 始终作为 q 传递，保留关键词主路与搜索意图采集契约；naturalQuery 非空时附加传递，
+ * 后端语义开关关闭时行为与只传 q 完全一致，开启后由服务端决定走查询理解或混合检索。</p>
  *
  * @param keyword 搜索关键词，由调用方保证非空且不超过 80 字符
  * @param page 页码，从 1 开始
  * @param size 每页条数，取值 1 至 100
  * @param queryId 用户主动提交的首屏查询标识；分页或非主动查询传空字符串
+ * @param naturalQuery 可选自然语言原句，不超过 80 字符；默认空表示仅走关键词检索
  * @return 搜索结果
  */
-export function searchProducts(keyword: string, page: number, size: number, queryId: string = ''): Promise<SearchProductsResult> {
+export function searchProducts(keyword: string, page: number, size: number, queryId: string = '', naturalQuery: string = ''): Promise<SearchProductsResult> {
     // 关键词含空格与中文，必须编码后再拼进查询串；页码与条数均为纯数字。
     let path = '/search/products?q=' + encodeURIComponent(keyword) + '&page=' + page + '&size=' + size
+    const trimmedNatural = naturalQuery.trim()
+    if (trimmedNatural.length > 0) {
+        path += '&naturalQuery=' + encodeURIComponent(trimmedNatural)
+    }
     // 仅首屏传递本次主动搜索标识，分页不触发重复行为采集；认证刷新重试复用同一路径。
     if (page == 1 && queryId.length > 0) path += '&queryId=' + encodeURIComponent(queryId)
     return httpGet(path, true).then((result: HttpResult): SearchProductsResult => {
         const empty: SearchProductItem[] = []
         // 请求整体失败（网络、401、403、搜索服务不可用等）：透传后端提示。
         if (!result.ok || result.data == null) {
-            return { ok: false, message: result.message, page: page, size: size, total: 0, items: empty }
+            return { ok: false, message: result.message, page: page, size: size, total: 0, items: empty, searchMode: '', degraded: false }
         }
         // 成功时需要从统一响应体中取出 data 字段。
         const data = jsonObject(result.data, 'data')
         if (data == null) {
-            return { ok: false, message: '搜索结果数据不完整，请稍后再试', page: page, size: size, total: 0, items: empty }
+            return { ok: false, message: '搜索结果数据不完整，请稍后再试', page: page, size: size, total: 0, items: empty, searchMode: '', degraded: false }
         }
         // data.items 是结果数组，data 存在但 items 缺失视为异常响应。
         const rows = jsonArray(data, 'items')
         if (rows == null) {
-            return { ok: false, message: '搜索结果数据不完整，请稍后再试', page: page, size: size, total: 0, items: empty }
+            return { ok: false, message: '搜索结果数据不完整，请稍后再试', page: page, size: size, total: 0, items: empty, searchMode: '', degraded: false }
         }
         const items: SearchProductItem[] = []
         for (let i = 0; i < rows.length; i++) {
@@ -121,7 +133,10 @@ export function searchProducts(keyword: string, page: number, size: number, quer
             page: jsonNumber(data, 'page') ?? page,
             size: jsonNumber(data, 'size') ?? size,
             total: jsonNumber(data, 'total') ?? items.length,
-            items: items
+            items: items,
+            // 兼容尚未输出扩展字段的旧版后端：按纯关键词、未降级处理。
+            searchMode: jsonString(data, 'searchMode') ?? 'KEYWORD',
+            degraded: jsonBoolean(data, 'degraded') ?? false
         }
     })
 }
