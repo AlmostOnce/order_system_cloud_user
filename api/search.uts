@@ -71,15 +71,18 @@ export type SearchProductsResult = {
  * @param size 每页条数，取值 1 至 100
  * @param queryId 用户主动提交的首屏查询标识；分页或非主动查询传空字符串
  * @param naturalQuery 可选自然语言原句，不超过 80 字符；默认空表示仅走关键词检索
+ * @param windowId 可选档口范围，大于 0 时只返回该档口的菜品；默认 0 表示不限范围
  * @return 搜索结果
  */
-export function searchProducts(keyword: string, page: number, size: number, queryId: string = '', naturalQuery: string = ''): Promise<SearchProductsResult> {
+export function searchProducts(keyword: string, page: number, size: number, queryId: string = '', naturalQuery: string = '', windowId: number = 0): Promise<SearchProductsResult> {
     // 关键词含空格与中文，必须编码后再拼进查询串；页码与条数均为纯数字。
     let path = '/search/products?q=' + encodeURIComponent(keyword) + '&page=' + page + '&size=' + size
     const trimmedNatural = naturalQuery.trim()
     if (trimmedNatural.length > 0) {
         path += '&naturalQuery=' + encodeURIComponent(trimmedNatural)
     }
+    // 限定档口时由后端在关键词召回、向量召回与实时回查三处统一按窗口过滤，前端只负责传参。
+    if (windowId > 0) path += '&windowId=' + windowId
     // 仅首屏传递本次主动搜索标识，分页不触发重复行为采集；认证刷新重试复用同一路径。
     if (page == 1 && queryId.length > 0) path += '&queryId=' + encodeURIComponent(queryId)
     return httpGet(path, true).then((result: HttpResult): SearchProductsResult => {

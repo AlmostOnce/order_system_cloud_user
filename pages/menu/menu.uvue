@@ -66,7 +66,7 @@
 				<view class="search-icon-lens search-icon-lens-field"></view>
 				<view class="search-icon-handle search-icon-handle-field"></view>
 			</view>
-			<input class="shop-search-input" v-model="shopKeyword" placeholder="搜索本店菜品" confirm-type="search" :maxlength="80" />
+			<input class="shop-search-input" v-model="shopKeyword" placeholder="搜索本店菜品" confirm-type="search" :maxlength="80" @input="onShopKeywordInput" @confirm="submitShopSearch" />
 			<view v-if="shopKeyword.length > 0" class="shop-search-clear" @click="clearShopSearch"><text class="shop-search-clear-text">清除</text></view>
 		</view>
             <scroll-view v-if="(loading && groups.length == 0) || loadError.length > 0" class="menu-state-scroll" direction="vertical" :refresher-enabled="refreshing || (!loading && !stockLoading && !cartLoading && !mutating)" :refresher-triggered="refreshing" refresher-background="#FDF6F0" @refresherrefresh="refreshPage" refresher-default-style="none" :refresher-threshold="72">
@@ -78,15 +78,22 @@
             </view>
         </scroll-view>
 		<!-- 菜单主体：左侧分类导航与右侧连续菜单联动 -->
-            <scroll-view v-else-if="shopKeyword.trim().length > 0" class="shop-search-results" direction="vertical">
-			<view class="shop-results-head"><text class="shop-results-title">本店搜索</text><text class="shop-results-count">{{ shopSearchResults.length }} 道菜品</text></view>
-			<view v-if="shopSearchResults.length == 0" class="shop-search-empty"><text class="shop-search-empty-text">没有找到相关菜品，换个关键词试试</text></view>
-			<view v-for="product in shopSearchResults" :key="product.productId" class="shop-result" hover-class="shop-result-hover" @click="openShopResult(product)">
+            <scroll-view v-else-if="shopKeyword.trim().length > 0" class="shop-search-results" direction="vertical" :lower-threshold="120" @scrolltolower="loadMoreShopSearch">
+			<view class="shop-results-head"><text class="shop-results-title">本店搜索</text><text class="shop-results-count">{{ shopSearching ? '搜索中…' : shopTotal + ' 道菜品' }}</text></view>
+			<view v-if="shopSearching && shopResults.length == 0" class="shop-search-empty"><text class="shop-search-empty-text">正在搜索「{{ shopKeyword.trim() }}」…</text></view>
+			<view v-else-if="shopSearchError.length > 0 && shopResults.length == 0" class="shop-search-empty"><text class="shop-search-empty-text">{{ shopSearchError }}</text><view class="shop-search-retry" hover-class="shop-result-hover" @click="submitShopSearch"><text class="shop-search-clear-text">重试</text></view></view>
+			<view v-else-if="shopResults.length == 0" class="shop-search-empty"><text class="shop-search-empty-text">没有找到相关菜品，换个关键词试试</text></view>
+			<view v-for="product in shopResults" :key="product.productId" class="shop-result" hover-class="shop-result-hover" @click="openShopSearchResult(product)">
 				<view class="shop-result-image">
 					<business-image :src="product.imageUrl" kind="product"></business-image>
 				</view>
 				<view class="shop-result-body"><text class="shop-result-name" :max-lines="1">{{ product.productName }}</text><text v-if="product.description.length > 0" class="shop-result-description" :max-lines="1">{{ product.description }}</text><text class="shop-result-price">¥{{ formatPrice(product.price) }}</text></view>
 				<text class="shop-result-arrow">›</text>
+			</view>
+			<view v-if="shopResults.length > 0" class="shop-search-tail">
+				<text v-if="shopLoadingMore" class="shop-search-empty-text">正在加载更多…</text>
+				<text v-else-if="shopSearchError.length > 0" class="shop-search-empty-text">加载更多失败，上拉重试</text>
+				<text v-else-if="!shopHasMore" class="shop-search-empty-text">已经到底啦</text>
 			</view>
 		</scroll-view>
 		<view v-else-if="layoutReady" class="catalog">
@@ -297,6 +304,8 @@ import { currentUser, isLoggedIn } from '../../store/auth.uts';
 import { addFavorite, fetchFavoriteTargetIds, FavoriteTargetType, removeFavorite } from '../../api/favorites.uts';
 // 导入菜单接口与类型：档口菜单快照。
 import { fetchWindowMenu, MenuProduct, WindowMenuResult } from '../../api/menu.uts';
+// 导入搜索接口与类型：本店搜索复用全局搜索接口并传当前窗口范围。
+import { searchProducts, SearchProductItem, SearchProductsResult } from '../../api/search.uts';
 import { fetchWindowStocks, ProductStock, StockListResult } from '../../api/stock.uts';
 import { CardRating, fetchCardRatings, cardRatingText } from '../../api/comments.uts';
 import { fetchMonthlyProductSales, MonthlyProductSalesItem } from '../../api/statistics.uts';
@@ -372,6 +381,12 @@ function toInt(text: string): number {
 
 // 两个列表共用独立的空数组，避免渲染初期出现 undefined。
 const initialEmptyGroups: Array<MenuGroup> = [];
+// 本店搜索结果初始空数组，避免首帧渲染出现 undefined。
+const initialEmptyShopResults: Array<SearchProductItem> = [];
+// 本店搜索每页条数，与全局搜索页保持一致。
+const SHOP_SEARCH_PAGE_SIZE: number = 20;
+// 本店搜索输入防抖毫秒数：连续输入只查最后一次，避免每次按键都触发意图解析。
+const SHOP_SEARCH_DEBOUNCE_MS: number = 300;
 const initialEmptyQuantities: Array<QuantityEntry> = [];
 const initialEmptyCartItems: Array<CartItem> = [];
 const initialEmptyStocks: Array<ProductStock> = [];
@@ -386,6 +401,10 @@ let menuDisposed = false;
 // 请求序号只属于当前页面实例；返回首页后旧实例不能再更新原生视图，
 // 同一实例连续加载时也只接受最后一次请求，防止分类与菜品被迟到响应重置。
 let menuRequestVersion = 0;
+// 本店搜索防抖计时器；大于 0 表示有等待中的请求。
+let shopSearchTimer = 0;
+// 本店搜索请求版本号：新输入或清空后旧请求结果不再写回。
+let shopSearchVersion = 0;
 let cartRequestVersion = 0;
 let locationVersion = 0;
 let productRatingVersion = 0;
@@ -408,6 +427,20 @@ const state = reactive({ refreshing: false, cartLoadError: '', currentRefreshTim
     shopKeyword: '',
     // 本店搜索默认收起；顶部搜索图标展开输入框，关闭时同步清除隐藏筛选条件。
     shopSearchVisible: false,
+    // 本店搜索已加载的结果，来自搜索接口按当前窗口范围返回的分页数据。
+    shopResults: initialEmptyShopResults,
+    // 本店搜索是否正在查询第一页。
+    shopSearching: false,
+    // 本店搜索是否正在加载下一页。
+    shopLoadingMore: false,
+    // 本店搜索失败文案，非空时展示错误态或尾部重试提示。
+    shopSearchError: '',
+    // 本店搜索命中总数，用于展示条数与判断是否还有下一页。
+    shopTotal: 0,
+    // 本店搜索是否还有下一页候选可加载。
+    shopHasMore: false,
+    // 本店搜索当前已加载到的页码。
+    shopSearchPage: 0,
     productRatings: initialProductRatings,
     // 收藏状态是当前学生对本窗口菜品的服务端快照，不写入商品目录或购物车数据。
     productFavoriteIds: [] as Array<number>,
@@ -470,7 +503,7 @@ const state = reactive({ refreshing: false, cartLoadError: '', currentRefreshTim
     // 菜品卡片是否已就绪，控制依次浮入。
     listReady: false })
 
-const { refreshing, cartLoadError, currentRefreshTime, cartLoading, statusBarHeight, windowId, highlightedProductId, shopKeyword, shopSearchVisible, stocks, stockLoading, stockRequestVersion, stockLoadError, windowName, windowImageUrls, windowImageIndex, windowLocation, windowDescription, windowOpen, loading, loadError, groups, activeCategoryId, dishesAnchor, railAnchor, dishesScrollTop, categoryTailHeight, categoryOffsets, quantities, cartItems, cartQuantity, cartAmount, cartPanelVisible, cartPanelReady, clearCartConfirm, specificationPickerVisible, specificationPickerReady, specificationProduct, specificationSelections, mutating, entered, layoutReady, listReady } = toRefs(state)
+const { refreshing, cartLoadError, currentRefreshTime, cartLoading, statusBarHeight, windowId, highlightedProductId, shopKeyword, shopSearchVisible, shopResults, shopSearching, shopLoadingMore, shopSearchError, shopTotal, shopHasMore, stocks, stockLoading, stockRequestVersion, stockLoadError, windowName, windowImageUrls, windowImageIndex, windowLocation, windowDescription, windowOpen, loading, loadError, groups, activeCategoryId, dishesAnchor, railAnchor, dishesScrollTop, categoryTailHeight, categoryOffsets, quantities, cartItems, cartQuantity, cartAmount, cartPanelVisible, cartPanelReady, clearCartConfirm, specificationPickerVisible, specificationPickerReady, specificationProduct, specificationSelections, mutating, entered, layoutReady, listReady } = toRefs(state)
 const { shopTab } = toRefs(state)
 const { productReviewVisible, productReviewReady, productReviewId, productReviewName } = toRefs(state)
 const { productRatings } = toRefs(state)
@@ -478,27 +511,146 @@ const { favoriteEnabled, windowFavorite, windowFavoriteBusy } = toRefs(state)
 const productReviewFavorite = computed((): boolean => state.productFavoriteIds.includes(state.productReviewId))
 const productReviewFavoriteBusy = computed((): boolean => state.productFavoriteBusyIds.includes(state.productReviewId))
 
-const shopSearchResults = computed((): Array<MenuProduct> => {
-    const keyword = state.shopKeyword.trim().toLowerCase();
-    const results: Array<MenuProduct> = [];
-    if (keyword.length == 0) return results;
-    for (let i = 0; i < state.groups.length; i++) {
-        const products = state.groups[i].products;
-        for (let j = 0; j < products.length; j++) {
-            const product = products[j];
-            if (product.productName.toLowerCase().includes(keyword) || product.description.toLowerCase().includes(keyword)) results.push(product);
-        }
+/** 取消等待中的本店搜索防抖请求，避免清空或关闭搜索后仍发起查询。 */
+function cancelShopSearchTimer(): void {
+    if (shopSearchTimer > 0) {
+        clearTimeout(shopSearchTimer);
+        shopSearchTimer = 0;
     }
-    return results;
-});
+}
 
-/** 清除当前关键词但保留搜索框，便于顾客直接输入新的本店菜品关键词。 */
-function clearShopSearch(): void { state.shopKeyword = ''; }
+/**
+ * 重置本店搜索结果与加载状态，并让在途请求作废。
+ *
+ * 只处理页面内存状态，不发请求；关闭搜索框、清空输入、切换标签与点击结果时复用。
+ */
+function resetShopSearch(): void {
+    cancelShopSearchTimer();
+    shopSearchVersion = shopSearchVersion + 1;
+    state.shopResults = [];
+    state.shopSearching = false;
+    state.shopLoadingMore = false;
+    state.shopSearchError = '';
+    state.shopTotal = 0;
+    state.shopHasMore = false;
+    state.shopSearchPage = 0;
+}
+
+/**
+ * 输入框内容变化：重新安排一次防抖查询。
+ *
+ * @param event 输入事件，detail.value 为当前输入内容
+ */
+function onShopKeywordInput(event: UniInputEvent): void {
+    const raw = event.detail.value.trim();
+    cancelShopSearchTimer();
+    if (raw.length == 0) {
+        resetShopSearch();
+        return;
+    }
+    // 防抖期间先进入搜索中态，避免首字输入后短暂闪出「没有找到」空态。
+    state.shopSearching = true;
+    state.shopSearchError = '';
+    // 连续输入只保留最后一次请求，避免每个字符都触发意图解析。
+    shopSearchTimer = setTimeout(() => {
+        shopSearchTimer = 0;
+        runShopSearch(raw, 1);
+    }, SHOP_SEARCH_DEBOUNCE_MS);
+}
+
+/** 键盘确认时立即查询第一页，跳过防抖等待；空输入直接清空结果。 */
+function submitShopSearch(): void {
+    const raw = state.shopKeyword.trim();
+    cancelShopSearchTimer();
+    if (raw.length == 0) {
+        resetShopSearch();
+        return;
+    }
+    runShopSearch(raw, 1);
+}
+
+/**
+ * 查询本店搜索指定页码。
+ *
+ * <p>q 与 naturalQuery 同传关键词，并附带当前 windowId：后端按开关启用查询理解与向量召回，
+ * 同时把范围限定在当前档口。不传 queryId，输入过滤不写入搜索意图采集。</p>
+ *
+ * @param keywordText 已去空白的查询词
+ * @param targetPage  目标页码，从 1 开始
+ */
+function runShopSearch(keywordText: string, targetPage: number): void {
+    // 窗口编号尚未解析完成时不发请求，避免退回不限范围的全站搜索，并退出加载态。
+    if (state.windowId <= 0) {
+        state.shopSearching = false;
+        state.shopLoadingMore = false;
+        return;
+    }
+    shopSearchVersion = shopSearchVersion + 1;
+    const version = shopSearchVersion;
+    if (targetPage <= 1) {
+        // 第一页进入加载态并清空旧结果，避免不同关键词的结果混排。
+        state.shopSearching = true;
+        state.shopLoadingMore = false;
+        state.shopSearchError = '';
+        state.shopResults = [];
+        state.shopTotal = 0;
+        state.shopHasMore = false;
+        state.shopSearchPage = 0;
+    } else {
+        state.shopLoadingMore = true;
+        state.shopSearchError = '';
+    }
+    searchProducts(keywordText, targetPage, SHOP_SEARCH_PAGE_SIZE, '', keywordText, state.windowId).then((result: SearchProductsResult) => {
+        // 版本不一致或页面已销毁说明响应过期，直接丢弃。
+        if (version != shopSearchVersion || menuDisposed) return;
+        state.shopSearching = false;
+        state.shopLoadingMore = false;
+        if (!result.ok) {
+            state.shopSearchError = result.message.length > 0 ? result.message : '搜索失败，请稍后再试';
+            return;
+        }
+        state.shopSearchError = '';
+        state.shopSearchPage = result.page;
+        state.shopTotal = result.total;
+        if (targetPage <= 1) {
+            state.shopResults = result.items;
+            state.shopHasMore = result.items.length > 0 && result.items.length < result.total;
+            return;
+        }
+        // 追加下一页：复用现有数组，避免已渲染卡片整体重建。
+        const merged = state.shopResults;
+        for (let i = 0; i < result.items.length; i++) merged.push(result.items[i]);
+        state.shopResults = merged;
+        // 实时回查会过滤掉部分候选：本页无新增或累计达到总数即停止翻页，避免尾部反复请求空页。
+        state.shopHasMore = result.items.length > 0 && merged.length < result.total;
+    }).catch(() => {
+        if (version != shopSearchVersion || menuDisposed) return;
+        state.shopSearching = false;
+        state.shopLoadingMore = false;
+        state.shopSearchError = '搜索失败，请稍后再试';
+    });
+}
+
+/** 上拉到底部时加载本店搜索下一页；无更多候选或正在请求时不重复发起。 */
+function loadMoreShopSearch(): void {
+    if (state.shopSearching || state.shopLoadingMore) return;
+    if (state.shopKeyword.trim().length == 0 || state.shopResults.length == 0 || !state.shopHasMore) return;
+    runShopSearch(state.shopKeyword.trim(), state.shopSearchPage + 1);
+}
+
+/** 清除当前关键词但保留搜索框，并清空搜索结果，便于直接输入新的本店关键词。 */
+function clearShopSearch(): void {
+    state.shopKeyword = '';
+    resetShopSearch();
+}
 
 /** 顶部搜索图标展开或收起输入框；收起时清空关键词，避免隐藏筛选仍改变菜单内容。 */
 function toggleShopSearch(): void {
     state.shopSearchVisible = !state.shopSearchVisible;
-    if (!state.shopSearchVisible) state.shopKeyword = '';
+    if (!state.shopSearchVisible) {
+        state.shopKeyword = '';
+        resetShopSearch();
+    }
 }
 
 /**
@@ -653,6 +805,7 @@ function selectShopTab(tab: string) {
     if (tab != 'menu') {
         state.shopSearchVisible = false;
         state.shopKeyword = '';
+        resetShopSearch();
     }
     closeCartPanel();
     closeSpecificationPicker();
@@ -674,10 +827,16 @@ function previewWindowImage(index: number) {
     uni.previewImage({ current: urls[index], urls: urls });
 }
 
-function openShopResult(product: MenuProduct) {
+/**
+ * 点击本店搜索结果：清空搜索并定位到菜单中的对应菜品。
+ *
+ * @param item 搜索接口返回的菜品结果
+ */
+function openShopSearchResult(item: SearchProductItem) {
     state.shopKeyword = '';
     state.shopSearchVisible = false;
-    state.pendingProductId = product.productId;
+    resetShopSearch();
+    state.pendingProductId = item.productId;
     nextTick(() => {
         if (menuDisposed) return;
         scheduleCategoryMeasurement();
@@ -1100,7 +1259,7 @@ watch(() => state.stockLoading, () => { scheduleCategoryMeasurement(); }, { flus
 watch(() => state.stockLoadError, () => { scheduleCategoryMeasurement(); }, { flush: 'post' });
 watch(() => state.cartLoadError, () => { scheduleCategoryMeasurement(); }, { flush: 'post' });
 onResize(() => { scheduleCategoryMeasurement(); });
-onUnload(() => { menuDisposed = true; layoutVersion++; locationVersion++; productReviewVersion++; specificationPickerVersion++; });
+onUnload(() => { menuDisposed = true; layoutVersion++; locationVersion++; productReviewVersion++; specificationPickerVersion++; cancelShopSearchTimer(); shopSearchVersion++; });
 
 function quantityOf(productId: number): number {
 	// 同一菜品的不同规格会分别成行；菜单卡片只展示所有规格份数的合计。
@@ -1733,6 +1892,8 @@ onReady(() => {
 	.shop-results-count { font-size: 12px; color: #A2968B; }
 	.shop-search-empty { padding: 36px 12px; align-items: center; }
 	.shop-search-empty-text { font-size: 13px; color: #7A6C60; }
+	.shop-search-retry { margin-top: 10px; padding: 6px 14px; border-radius: 12px; border-width: 1px; border-style: solid; border-color: #EFE1D6; background-color: #FFFFFF; }
+	.shop-search-tail { padding: 6px 2px 18px; align-items: center; }
 	.shop-result { flex-direction: row; align-items: center; padding: 12px; margin-bottom: 10px; border-radius: 14px; background-color: #FFFFFF; }
 	.shop-result-hover { background-color: #FFF1E8; }
 	.shop-result-image { width: 62px; height: 62px; border-radius: 12px; overflow: hidden; flex-shrink: 0; }
