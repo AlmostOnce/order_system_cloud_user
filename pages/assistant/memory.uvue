@@ -1,0 +1,190 @@
+<template>
+    <view class="memory-page">
+        <view :style="'height:' + statusBarHeight + 'px'"></view>
+        <view class="memory-nav">
+            <text class="memory-back" @click="goBack">‹</text>
+            <text class="memory-title">偏好记忆</text>
+            <text v-if="items.length > 0" class="memory-clear" :class="busy ? 'disabled' : ''" @click="clearAll">清空</text>
+        </view>
+
+        <!-- 功能未对白名单外开放时只隐藏新增表单，列表与删除入口照常展示，确保用户随时可清理已有数据。 -->
+        <view v-if="unavailable" class="memory-card memory-notice-card">
+            <text class="memory-notice-text">长期偏好暂未对当前账号开放</text>
+        </view>
+        <view v-else class="memory-card memory-form">
+            <input class="memory-field" v-model="draft" :maxlength="120" :disabled="adding"
+                placeholder="如：不吃香菜、不吃辣" @confirm="addItem" />
+            <text class="memory-add" :class="adding ? 'disabled' : ''" @click="addItem">{{ adding ? '保存中' : '添加' }}</text>
+        </view>
+
+        <scroll-view class="memory-scroll" direction="vertical">
+            <view class="memory-content">
+                <view v-if="loading && items.length == 0" class="memory-card memory-state">
+                    <text class="memory-muted">正在加载…</text>
+                </view>
+                <view v-else-if="errorText.length > 0 && items.length == 0" class="memory-card memory-state">
+                    <text class="memory-error">{{ errorText }}</text>
+                    <text class="memory-retry" @click="loadList">重新加载</text>
+                </view>
+                <view v-else-if="items.length == 0" class="memory-card memory-state">
+                    <text class="memory-muted">还没有保存偏好</text>
+                </view>
+
+                <view v-for="item in items" :key="item.id" class="memory-card memory-item">
+                    <text class="memory-item-text">{{ item.content }}</text>
+                    <view class="memory-item-footer">
+                        <text class="memory-expire">{{ item.expiresAt.length >= 10 ? '有效期至 ' + formatDate(item.expiresAt) : '' }}</text>
+                        <text class="memory-delete" :class="busy ? 'disabled' : ''" @click="removeItem(item)">删除</text>
+                    </view>
+                </view>
+            </view>
+        </scroll-view>
+    </view>
+</template>
+
+<script setup lang="uts">
+import { ref, computed } from 'vue'
+import {
+    AiMemoryItem, AI_MEMORY_DISABLED_CODE,
+    fetchAiMemories, parseAiMemories, addAiMemory, deleteAiMemory, clearAllAiMemories
+} from '../../api/ai-memory.uts'
+import { toast } from '../../common/feedback.uts'
+
+const statusBarHeight = uni.getSystemInfoSync().statusBarHeight ?? 0
+const items = ref<Array<AiMemoryItem>>([])
+const draft = ref('')
+const loading = ref(false)
+const adding = ref(false)
+const clearing = ref(false)
+const errorText = ref('')
+/** 后端返回 AI_503_11 时置为 true，表示当前功能未开启或本账号不在灰度白名单内。 */
+const unavailable = ref(false)
+
+function goBack(): void { uni.navigateBack() }
+
+/** 到期时间只展示 yyyy-MM-dd，隐藏时分秒降低干扰。 */
+function formatDate(value: string): string {
+    return value.length >= 10 ? value.substring(0, 10) : value
+}
+
+/** 列表、删除与清空的并发状态，避免重复点击触发重复请求或乱序覆盖本地状态。 */
+const busy = computed((): boolean => adding.value || clearing.value)
+
+async function loadList(): Promise<void> {
+    if (loading.value) return
+    loading.value = true
+    errorText.value = ''
+    const result = await fetchAiMemories()
+    const parsed = parseAiMemories(result)
+    if (result.ok && parsed != null) {
+        items.value = parsed
+    } else {
+        errorText.value = result.message.length > 0 ? result.message : '加载失败，请重试'
+    }
+    loading.value = false
+}
+
+async function addItem(): Promise<void> {
+    const text = draft.value.trim()
+    if (adding.value || unavailable.value) return
+    if (text.length == 0) {
+        toast('请输入偏好内容')
+        return
+    }
+    adding.value = true
+    const result = await addAiMemory(text)
+    if (result.ok) {
+        draft.value = ''
+        await loadList()
+        toast('已保存偏好')
+    } else if (result.code == AI_MEMORY_DISABLED_CODE) {
+        // 灰度未开放时不把后端内部开关错误当作普通异常刷屏，直接切换到明确的未开放提示卡。
+        unavailable.value = true
+        toast('长期偏好暂未对当前账号开放')
+    } else {
+        toast(result.message.length > 0 ? result.message : '添加失败，请重试')
+    }
+    adding.value = false
+}
+
+function removeItem(item: AiMemoryItem): void {
+    if (busy.value) return
+    uni.showModal({
+        title: '删除偏好',
+        content: '确定删除该条偏好？',
+        confirmText: '删除',
+        success: (res) => {
+            if (res.confirm) doRemove(item.id)
+        }
+    })
+}
+
+async function doRemove(id: number): Promise<void> {
+    clearing.value = true
+    const result = await deleteAiMemory(id)
+    if (result.ok) {
+        // 删除成功后直接按 id 过滤本地数组，不额外发起一次列表查询。
+        const remain: Array<AiMemoryItem> = []
+        for (let i = 0; i < items.value.length; i++) {
+            if (items.value[i].id != id) remain.push(items.value[i])
+        }
+        items.value = remain
+        toast('已删除')
+    } else {
+        toast(result.message.length > 0 ? result.message : '删除失败，请重试')
+    }
+    clearing.value = false
+}
+
+function clearAll(): void {
+    if (busy.value || items.value.length == 0) return
+    uni.showModal({
+        title: '清空全部偏好',
+        content: '将删除全部已保存的偏好，且无法恢复。',
+        confirmText: '清空',
+        success: (res) => {
+            if (res.confirm) doClearAll()
+        }
+    })
+}
+
+async function doClearAll(): Promise<void> {
+    clearing.value = true
+    const result = await clearAllAiMemories()
+    if (result.ok) {
+        items.value = []
+        toast('已清空偏好')
+    } else {
+        toast(result.message.length > 0 ? result.message : '清空失败，请重试')
+    }
+    clearing.value = false
+}
+
+onLoad(() => {
+    loadList()
+})
+</script>
+
+<style>
+.memory-page { flex: 1; background-color: #fdf6f0; }
+.memory-nav { height: 52px; flex-direction: row; align-items: center; padding: 0 16px; }
+.memory-back { font-size: 30px; color: #593d2f; width: 38px; }
+.memory-title { font-size: 18px; font-weight: 600; color: #38291f; }
+.memory-clear { margin-left: auto; font-size: 14px; color: #a34e17; padding: 6px 4px; }
+.memory-card { background-color: #ffffff; border-radius: 12px; padding: 12px; margin: 0 16px 12px 16px; }
+.memory-form { flex-direction: row; align-items: center; }
+.memory-field { flex: 1; height: 40px; background-color: #f7eee7; border-radius: 10px; padding: 0 10px; font-size: 14px; color: #392b23; }
+.memory-add { margin-left: 12px; color: #a34e17; font-size: 15px; font-weight: 600; padding: 8px 4px; }
+.memory-notice-text { color: #795a46; font-size: 14px; }
+.memory-scroll { flex: 1; }
+.memory-content { padding-top: 4px; padding-bottom: 20px; }
+.memory-state { align-items: center; padding: 28px 12px; }
+.memory-muted { color: #795a46; font-size: 14px; }
+.memory-error { color: #a44232; font-size: 14px; margin-bottom: 10px; }
+.memory-retry { color: #a34e17; font-size: 14px; padding: 6px 12px; }
+.memory-item-text { color: #392b23; font-size: 15px; line-height: 22px; }
+.memory-item-footer { margin-top: 10px; flex-direction: row; align-items: center; }
+.memory-expire { color: #795a46; font-size: 12px; flex: 1; }
+.memory-delete { color: #a44232; font-size: 13px; padding: 4px 8px; }
+.disabled { color: #a99b90; }
+</style>

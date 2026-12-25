@@ -62,7 +62,7 @@ export function submitAssistantFeedback(invocationId: number, rating: number): P
     return httpPost('/ai/feedback', { invocationId: invocationId, rating: rating }, true)
 }
 
-/** 清空当前学生的全部 AI 对话历史：服务端同时清理模型上下文与消息页记录。 */
+/** 清空当前学生的全部 AI 对话历史：服务端同时清理模型上下文与消息页记录；长期偏好记忆不随清空删除，由 /ai/memory 单独管理。 */
 export function clearAssistantHistory(): Promise<HttpResult> {
     return httpDelete('/ai/chat/history', true)
 }

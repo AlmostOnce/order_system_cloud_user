@@ -8,6 +8,7 @@
 			}
 		},
 		{ "path": "pages/assistant/chat", "style": { "navigationStyle": "custom" } },
+		{ "path": "pages/assistant/memory", "style": { "navigationStyle": "custom" } },
 		{
 			"path": "pages/home/home",
 			"style": {

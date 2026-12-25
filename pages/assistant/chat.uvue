@@ -4,7 +4,10 @@
         <view class="assistant-nav">
             <text class="assistant-back" @click="goBack">‹</text>
             <text class="assistant-title">点餐助手</text>
-            <text class="assistant-clear" :class="clearing || sending ? 'disabled' : ''" @click="clearHistory">清空</text>
+            <view class="assistant-nav-actions">
+                <text class="assistant-memory" @click="openMemory">偏好</text>
+                <text class="assistant-clear" :class="clearing || sending ? 'disabled' : ''" @click="clearHistory">清空</text>
+            </view>
         </view>
         <scroll-view class="assistant-scroll" direction="vertical" :scroll-into-view="bottomId">
             <view class="assistant-messages">
@@ -122,12 +125,17 @@ async function rate(id: number, rating: number): Promise<void> {
     ratingPending.value = false
 }
 
-/** 清空全部对话历史：确认后同时清理服务端两侧数据并重置本地消息与会话标识。 */
+/** 进入长期偏好管理页（偏好独立于对话历史，可单独查看和删除）。 */
+function openMemory(): void {
+    uni.navigateTo({ url: '/pages/assistant/memory' })
+}
+
+/** 清空全部对话历史：确认后清理服务端对话数据并重置本地消息与会话标识，不影响已保存的长期偏好。 */
 function clearHistory(): void {
     if (clearing.value || sending.value) return
     uni.showModal({
         title: '清空对话历史',
-        content: '将同时清空消息页里的 AI 对话记录，且无法恢复。',
+        content: '将清空消息页里的 AI 对话记录，且无法恢复。已保存的偏好不受影响。',
         confirmText: '清空',
         success: (res) => {
             if (res.confirm) {
@@ -159,7 +167,9 @@ async function doClearHistory(): Promise<void> {
 .assistant-nav { height: 52px; flex-direction: row; align-items: center; padding: 0 16px; }
 .assistant-back { font-size: 30px; color: #593d2f; width: 38px; }
 .assistant-title { font-size: 18px; font-weight: 600; color: #38291f; }
-.assistant-clear { margin-left: auto; font-size: 14px; color: #a34e17; padding: 6px 4px; }
+.assistant-nav-actions { margin-left: auto; flex-direction: row; align-items: center; }
+.assistant-memory { font-size: 14px; color: #593d2f; padding: 6px 12px 6px 4px; }
+.assistant-clear { font-size: 14px; color: #a34e17; padding: 6px 4px; }
 .assistant-scroll { flex: 1; }
 .assistant-messages { padding: 16px; }
 .assistant-message { margin-bottom: 14px; }
