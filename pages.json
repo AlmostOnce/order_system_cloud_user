@@ -7,7 +7,7 @@
 				"navigationStyle": "custom"
 			}
 		},
-		{ "path": "pages/assistant/chat", "style": { "navigationStyle": "custom" } },
+		{ "path": "pages/assistant/chat", "style": { "navigationStyle": "custom", "backgroundColor": "#FDF6F0" } },
 		{ "path": "pages/assistant/memory", "style": { "navigationStyle": "custom" } },
 		{
 			"path": "pages/home/home",
@@ -106,7 +106,7 @@
 		},
 		{ "path": "pages/order/confirm", "style": { "navigationStyle": "custom" } },
 		{ "path": "pages/notifications/list", "style": { "navigationStyle": "custom" } },
-		{ "path": "pages/notifications/preferences", "style": { "navigationStyle": "custom" } },
+		{ "path": "pages/notifications/preferences", "style": { "navigationStyle": "custom", "backgroundColor": "#FDF6F0" } },
 		{ "path": "pages/notifications/orders", "style": { "navigationStyle": "custom" } },
         { "path": "pages/order/refunds", "style": { "navigationStyle": "custom" } },
 		{ "path": "pages/order/detail", "style": { "navigationStyle": "custom" } },

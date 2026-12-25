@@ -1,4 +1,4 @@
-import { httpPost, httpDelete, HttpResult } from '../common/http.uts'
+import { httpGet, httpPost, httpDelete, HttpResult } from '../common/http.uts'
 import { jsonArray, jsonNumber, jsonObject, jsonString } from '../common/json.uts'
 import { parseJsonObject } from '../common/json.uts'
 import { API_BASE_URL } from '../common/config.uts'
@@ -14,6 +14,61 @@ export type AssistantMenuCard = {
 /** 助手回答关联调用编号与菜品卡片，缺失字段兼容旧版服务。 */
 export type AssistantAnswer = {
     answer: string, conversationId: string, invocationId: number, cards: Array<AssistantMenuCard>
+}
+
+/**
+ * 学生端可选的对话场景项。
+ *
+ * <p>编码严格对齐后端 {@code AiScene} 与学生对话白名单（{@code assistant}/{@code help_center}/{@code poetry}）；
+ * search_intent、ticket_assist 属于内部结构化/管理场景，后端会直接拒绝，前端绝不放进选项。</p>
+ */
+export type AssistantSceneOption = {
+    code: string, label: string, placeholder: string,
+    /** 未选中时的灰色图标路径 */
+    icon: string,
+    /** 选中时的柿子橙高亮图标路径；SVG 无法靠 CSS 变色，故预置双色图标切换 */
+    iconActive: string
+}
+
+/** 食光机器人在对话框内可切换的全部学生场景；默认第一项为智能点餐助手。 */
+export const ASSISTANT_SCENE_OPTIONS: Array<AssistantSceneOption> = [
+    {
+        code: 'assistant', label: '点餐助手', placeholder: '问问今天吃什么',
+        icon: '/static/assistant/scene-order.svg', iconActive: '/static/assistant/scene-order-active.svg'
+    },
+    {
+        code: 'help_center', label: '帮助中心', placeholder: '咨询平台使用规则',
+        icon: '/static/assistant/scene-help.svg', iconActive: '/static/assistant/scene-help-active.svg'
+    },
+    {
+        code: 'poetry', label: '古诗赏析', placeholder: '输入诗句、诗题或作者',
+        icon: '/static/assistant/scene-poetry.svg', iconActive: '/static/assistant/scene-poetry-active.svg'
+    }
+]
+
+/** 默认场景编码：未传场景、本地缓存损坏或传了非学生白名单编码时统一回落到它。 */
+export const DEFAULT_ASSISTANT_SCENE = 'assistant'
+
+/**
+ * 归一化场景编码：只放行学生对话白名单内的编码，其余一律回退默认场景。
+ *
+ * <p>后端对未知或非学生场景返回 {@code AI_400_01}，前端在本地先做白名单收敛，
+ * 避免历史缓存或外部参数把非法场景带进请求导致整轮对话失败。</p>
+ *
+ * @param scene 原始场景编码（可为空串）
+ * @return 合法的学生场景编码
+ */
+export function normalizeAssistantScene(scene: string): string {
+    for (let i = 0; i < ASSISTANT_SCENE_OPTIONS.length; i++) {
+        if (ASSISTANT_SCENE_OPTIONS[i].code == scene) return scene
+    }
+    return DEFAULT_ASSISTANT_SCENE
+}
+
+/** 从完整 SSE 或网关错误 JSON 响应体提取服务端提示文案，解析失败时返回空串由调用方兜底。 */
+function readErrorMessage(payload: UTSJSONObject | null): string {
+    if (payload == null) return ''
+    return (jsonString(payload, 'message') ?? '').trim()
 }
 
 /**
@@ -42,9 +97,18 @@ function parseCards(payload: UTSJSONObject): Array<AssistantMenuCard> {
     return cards
 }
 
-/** 沿用统一请求层，失败结果交由页面展示。 */
-export function askAssistant(message: string, conversationId: string): Promise<HttpResult> {
-    return httpPost('/ai/chat', { message: message, conversationId: conversationId.length > 0 ? conversationId : null }, true)
+/**
+ * 非流式提问：scene 为空时按默认点餐助手场景发送，失败结果交由页面展示。
+ * @param message 用户问题正文
+ * @param conversationId 当前场景对应的会话标识，空串表示新会话
+ * @param scene 场景编码，经白名单归一化后上送
+ */
+export function askAssistant(message: string, conversationId: string, scene: string = ''): Promise<HttpResult> {
+    return httpPost('/ai/chat', {
+        message: message,
+        conversationId: conversationId.length > 0 ? conversationId : null,
+        scene: normalizeAssistantScene(scene)
+    }, true)
 }
 
 /** 从统一响应提取完整回答与会话编号，异常响应不生成可评价记录。 */
@@ -67,15 +131,72 @@ export function clearAssistantHistory(): Promise<HttpResult> {
     return httpDelete('/ai/chat/history', true)
 }
 
+/** 助手历史消息：按服务端返回的角色区分用户提问（右）与模型回答（左）。 */
+export type AssistantHistoryMessage = { messageUuid: string, text: string, fromUser: boolean }
+
+/** 单个场景的会话历史与可续聊的会话标识；无历史时 conversationId 为空串。 */
+export type AssistantHistory = { conversationId: string, messages: Array<AssistantHistoryMessage> }
+
 /**
- * 接收 SSE 正文增量。按完整事件边界解码，避免网络分片切断中文 UTF-8 字节。
- * 收到 done 后返回完整回答元数据，断流或错误返回 null，调用方保留已显示的内容。
+ * 读取当前场景的会话历史：与模型上下文按「用户 + 场景」隔离，进入页面或切换场景时调用。
+ *
+ * @param scene 场景编码，经白名单归一化后上送，未知值回落默认场景
+ */
+export function fetchAssistantHistory(scene: string): Promise<HttpResult> {
+    return httpGet('/ai/chat/history?scene=' + normalizeAssistantScene(scene), true)
+}
+
+/**
+ * 解析历史响应：空正文条目跳过，角色只区分 USER 与其他（AI）；结构不合法返回 null 由页面保留原状态。
+ */
+export function parseAssistantHistory(result: HttpResult): AssistantHistory | null {
+    const data = result.ok && result.data != null ? jsonObject(result.data, 'data') : null
+    if (data == null) return null
+    const conversationId = jsonString(data, 'conversationId') ?? ''
+    const list = jsonArray(data, 'messages')
+    const messages: Array<AssistantHistoryMessage> = []
+    if (list != null) {
+        for (let i = 0; i < list.length; i++) {
+            const item = list[i] as UTSJSONObject
+            if (item == null) continue
+            const role = jsonString(item, 'role') ?? ''
+            const content = jsonString(item, 'content') ?? ''
+            if (content.length == 0) continue
+            messages.push({ messageUuid: jsonString(item, 'messageUuid') ?? '', text: content, fromUser: role == 'USER' })
+        }
+    }
+    return { conversationId: conversationId, messages: messages }
+}
+
+/**
+ * 接收 SSE 正文增量并携带场景编码。按完整事件边界解码，避免网络分片切断中文 UTF-8 字节。
+ *
+ * <p>成功以 {@code done} 事件返回完整回答元数据；服务端 {@code error} 事件、非 2xx 响应或断流返回 null。
+ * 旧实现只识别 delta/done，场景未开启或配额受限时页面只能拿到笼统失败；现在额外提取 error 事件或
+ * 非 2xx 响应体里的 message，经 onError 一次性回调给页面展示，同时保证 Promise 只结算一次。</p>
+ *
+ * @param message 用户问题正文
+ * @param conversationId 当前场景独立的会话标识，空串由服务端新建
+ * @param onText 模型正文增量回调，仅用于逐字上屏
+ * @param scene 场景编码，经学生白名单归一化后上送
+ * @param onError 失败回调，参数为可读错误文案；可选，不传时调用方仅收到 null
+ * @return 完整回答或 null（任何失败路径均只回调一次 onError）
  */
 export function streamAssistant(message: string, conversationId: string,
-    onText: (text: string) => void): Promise<AssistantAnswer | null> {
+    onText: (text: string) => void, scene: string = '',
+    onError: ((message: string) => void) | null = null): Promise<AssistantAnswer | null> {
     return new Promise<AssistantAnswer | null>((resolve) => {
         const bytes: Array<number> = []
         let answer: AssistantAnswer | null = null
+        // settled 防止 error 事件、success/fail 回调先后触发时重复调用 onError 或覆盖结果。
+        let settled = false
+        /** 失败收口：提取非空文案通知页面，并以 null 结束 Promise，保证只执行一次。 */
+        const failOnce = (message: string): void => {
+            if (settled) return
+            settled = true
+            if (onError != null) onError(message)
+            resolve(null)
+        }
         const header: UTSJSONObject = { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' }
         const token = getAccessToken()
         if (token.length > 0) header['Authorization'] = 'Bearer ' + token
@@ -83,16 +204,39 @@ export function streamAssistant(message: string, conversationId: string,
             url: API_BASE_URL + '/ai/chat/stream',
             method: 'POST',
             header: header,
-            data: { message: message, conversationId: conversationId.length > 0 ? conversationId : null },
+            data: {
+                message: message,
+                conversationId: conversationId.length > 0 ? conversationId : null,
+                scene: normalizeAssistantScene(scene)
+            },
             responseType: 'arraybuffer',
             enableChunked: true,
             timeout: 135000,
-            success: (_res) => { resolve(answer) },
-            fail: (_err) => { resolve(null) }
+            success: (res) => {
+                if (settled) return
+                // 网关鉴权失败、限流或服务端参数拒绝时返回普通 JSON 而非 SSE 流，需按字节解码取 message。
+                if (res.statusCode < 200 || res.statusCode >= 300) {
+                    let detail = ''
+                    try {
+                        if (res.data != null) {
+                            const raw = new TextDecoder().decode(new Uint8Array(res.data).buffer)
+                            detail = readErrorMessage(parseJsonObject(raw))
+                        }
+                    } catch (_e) {
+                        // 非 JSON 错误页（如网关 HTML）忽略解析异常，使用统一兜底文案。
+                    }
+                    failOnce(detail.length > 0 ? detail : '对话未完成，请重试')
+                    return
+                }
+                settled = true
+                resolve(answer)
+            },
+            fail: (_err) => { failOnce('网络连接失败，请稍后重试') }
         })
         task.onChunkReceived((chunk) => {
+            if (settled) return
             const incoming = new Uint8Array(chunk.data)
-            for (let i = 0; i < incoming.length; i++) {
+            for (let i = 0; i < incoming.length && !settled; i++) {
                 bytes.push(incoming[i])
                 const n = bytes.length
                 const boundary = n >= 2 && bytes[n - 1] == 10 &&
@@ -121,6 +265,11 @@ export function streamAssistant(message: string, conversationId: string,
                         // 卡片只在 done 到达后展示，正文增量仍按原有方式输出。
                         answer = { answer: text, conversationId: id, invocationId: jsonNumber(payload, 'invocationId') ?? 0, cards: parseCards(payload) }
                     }
+                } else if (name == 'error') {
+                    // 服务端在流内报告失败（如场景未开启 AI_503_02、模型超时），立即终止本次回答。
+                    const detail = readErrorMessage(payload)
+                    failOnce(detail.length > 0 ? detail : '对话未完成，请重试')
+                    return
                 }
             }
         })

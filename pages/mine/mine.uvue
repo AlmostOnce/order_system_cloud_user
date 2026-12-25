@@ -99,14 +99,9 @@
                         <view class="account-arrow"></view>
                     </view>
                 </view>
-                <!-- 帮助与反馈属于学生服务，独立分组放在账号与安全之后，避免与安全设置混排。 -->
+                <!-- 帮助与反馈属于学生自助服务；「食光机器人」入口已统一到首页，此处不再重复放置。 -->
                 <text v-if="roleCode == 'CUSTOMER'" class="account-section-label">帮助与支持</text>
                 <view v-if="roleCode == 'CUSTOMER'" class="entry-group">
-                    <!-- 学生助手入口只对学生显示，管理端功能在独立 Vue 项目。 -->
-                    <view class="account-entry" @click="openAssistant">
-                        <view class="account-entry-body"><text class="account-entry-title">点餐助手</text></view>
-                        <view class="account-arrow"></view>
-                    </view>
                     <view class="account-entry" @click="openSupport">
                         <view class="account-entry-icon"><view class="support-entry-hoop"></view><view class="support-entry-dot"></view></view>
                         <view class="account-entry-body"><text class="account-entry-title">帮助与反馈</text></view>
@@ -240,11 +235,6 @@ function openCoupons() {
     uni.navigateTo({ url: '/pages/coupons/list?tab=mine' });
 }
 /** 帮助与反馈是学生服务；管理端反馈队列不在 uni-app 中提供入口。 */
-/** 打开学生点餐助手，保留当前账户页返回位置。 */
-function openAssistant(): void {
-    if (state.roleCode != 'CUSTOMER') return
-    uni.navigateTo({ url: '/pages/assistant/chat' })
-}
 function openSupport() {
     if (state.roleCode != 'CUSTOMER') return;
     uni.navigateTo({ url: '/pages/support/list' });
@@ -407,7 +397,7 @@ onPageShow(() => {
 <style>
 @import '../../styles/review.css';
 	@import '../../styles/account.css';
-	.mine-status { background-color: #E4572E; }
+	.mine-status { background-color: #FDF6F0; }
 	.mine-hero { background-color: #E4572E; padding: 12px 20px 14px 20px; }
 	.mine-eyebrow { font-size: 12px; line-height: 18px; color: #FFE3D6; }
 	.mine-title { margin-top: 4px; font-size: 24px; line-height: 32px; font-weight: bold; color: #FFFFFF; }

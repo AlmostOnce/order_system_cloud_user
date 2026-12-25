@@ -1,15 +1,19 @@
 <template>
-    <view class="account-page account-secondary conversation-page">
-        <view class="account-status vapor-account-secondary--account-status" :style="'height:' + statusBarHeight + 'px'"></view>
-        <view class="account-nav vapor-account-secondary--account-nav">
-            <view class="account-back vapor-account-secondary--account-back" @click="goBack">
-                <view class="account-back-icon"></view>
-            </view>
-            <text class="account-title">消息通知</text>
-            <view class="notification-nav-action" @click="openPreferences">
-                <image class="notification-nav-icon" src="/static/notifications/settings.svg" mode="aspectFit"></image>
-            </view></view>
+    <view class="account-page conversation-page">
+        <view class="conversation-status" :style="'height:' + statusBarHeight + 'px'"></view>
+        <!-- 消息是一级 tab，与首页/排行榜/我的共用橙色页头且不显示返回键；页头放在滚动区内，下拉刷新从状态栏下方开始 -->
         <scroll-view class="account-scroll" direction="vertical" :refresher-enabled="refreshing || !loading" :refresher-triggered="refreshing" refresher-background="#FDF6F0" refresher-default-style="none" :refresher-threshold="72" @refresherrefresh="refreshPage" @scrolltolower="loadMoreChats">
+            <view class="conversation-hero">
+                <view class="conversation-hero-top">
+                    <view class="conversation-hero-copy">
+                        <text class="conversation-kicker">点滴食光 · 消息中心</text>
+                        <text class="conversation-title">消息</text>
+                    </view>
+                    <view class="conversation-settings" hover-class="conversation-settings-hover" @click="openPreferences">
+                        <image class="conversation-settings-icon" src="/static/notifications/settings-white.svg" mode="aspectFit"></image>
+                    </view>
+                </view>
+            </view>
             <view class="account-content conversation-list">
                 <view v-for="conversation in systemConversations" :key="conversation.conversationId" class="conversation-entry" hover-class="conversation-entry-pressed" @click="openSystemConversation(conversation)">
                     <image class="conversation-avatar" src="/static/notifications/order-center.svg" mode="aspectFit"></image>
@@ -22,9 +26,11 @@
                         <view v-if="conversation.unreadCount > 0" class="conversation-badge"><text class="conversation-badge-text">{{ conversation.unreadCount > 99 ? '99+' : conversation.unreadCount }}</text></view>
                     </view>
                 </view>
+                <!-- 消息中心只展示订单中心与商家会话：AI 助手会话改由食光机器人页按场景拉取历史，不再出现在这里。 -->
                 <view v-for="chat in chats" :key="chat.conversationUuid" class="conversation-entry" hover-class="conversation-entry-pressed" @click="openChat(chat.conversationUuid)">
-                    <business-image class="conversation-avatar" src="" kind="window" :preview="false"></business-image>
-                    <view class="conversation-copy"><text class="conversation-name" :max-lines="1">{{ chat.windowName }}</text><text class="conversation-preview" :max-lines="1">{{ chat.preview.length > 0 ? chat.preview : '暂无消息' }}</text><text class="conversation-time" :max-lines="1">订单 {{ chat.orderNo }}</text></view>
+                    <image v-if="chat.conversationType == 'AI'" class="conversation-avatar conversation-avatar-ai" src="/static/assistant/robot.svg" mode="aspectFit"></image>
+                    <business-image v-else class="conversation-avatar" src="" kind="window" :preview="false"></business-image>
+                    <view class="conversation-copy"><text class="conversation-name" :max-lines="1">{{ chat.conversationType == 'AI' ? '食光机器人' : chat.windowName }}</text><text class="conversation-preview" :max-lines="1">{{ chat.preview.length > 0 ? chat.preview : '暂无消息' }}</text><text v-if="chat.conversationType != 'AI'" class="conversation-time" :max-lines="1">订单 {{ chat.orderNo }}</text><text v-else class="conversation-time" :max-lines="1">AI 助手</text></view>
                     <view class="conversation-meta"><text class="conversation-time">{{ chat.activityAt.substring(5,16).replace('T', ' ') }}</text><view v-if="chat.unreadCount > 0" class="conversation-badge"><text class="conversation-badge-text">{{ chat.unreadCount > 99 ? '99+' : chat.unreadCount }}</text></view></view>
                 </view>
                 <!-- 没有可展示的会话时不保留空会话，统一显示一页空态。 -->
@@ -52,12 +58,21 @@ import { NotificationConversation, fetchNotificationConversations, parseNotifica
 import { startNotificationSession, subscribeNotifications, unsubscribeNotifications, subscribeChat, unsubscribeChat, refreshNotificationCount } from '../../store/notifications.uts'
 import { currentUser } from '../../store/auth.uts'
 import { finishPullRefresh, refreshTimeLabel } from '../../common/refresh.uts'
-import { accountDate, backToAccount } from '../../common/account.uts'
+import { accountDate } from '../../common/account.uts'
 
 const state = reactive({ chats: [] as Array<ChatConversation>, systemConversations: [] as Array<NotificationConversation>, chatCursor: '', chatMore: false, chatLoading: false, chatError: '', statusBarHeight: 0, userUuid: '', version: 0, loading: false, refreshing: false, currentRefreshTime: '', errorText: '' })
 const { chats, systemConversations, chatLoading, chatError, statusBarHeight, loading, refreshing, currentRefreshTime, errorText } = toRefs(state)
 /** 所有会话都为空且没有错误时展示统一空态；会话本身由后端接口决定是否出现。 */
 const showEmpty = computed((): boolean => !state.loading && !state.chatLoading && state.systemConversations.length == 0 && state.chats.length == 0 && state.errorText.length == 0 && state.chatError.length == 0)
+/** 订单中心由后端首次访问时常驻创建，没有任何通知摘要、时间与未读时视为空占位，不在列表展示。 */
+function visibleSystemConversations(items: Array<NotificationConversation>): Array<NotificationConversation> {
+    const result: Array<NotificationConversation> = []
+    for (let i = 0; i < items.length; i++) {
+        const item = items[i]
+        if (item.preview.length > 0 || item.latestAt.length > 0 || item.unreadCount > 0) result.push(item)
+    }
+    return result
+}
 let visible = false
 let pending = false
 let chatQueued = false
@@ -70,7 +85,7 @@ async function load(): Promise<void> {
         if (version != state.version || currentUser()?.userUuid != state.userUuid) return
         const conversations = parseNotificationConversations(result)
         if (conversations == null) { state.errorText = result.message.length > 0 ? result.message : '消息暂时不可用，请下拉重试'; return }
-        state.systemConversations = conversations
+        state.systemConversations = visibleSystemConversations(conversations)
     } finally {
         if (version == state.version) {
             state.loading = false
@@ -94,9 +109,9 @@ async function loadChats(reset: boolean = true): Promise<void> {
         const result = await fetchChatConversations(reset ? '' : state.chatCursor)
         if (version != state.version || currentUser()?.userUuid != owner) return
         const page = parseChatConversations(result)
-        if (page == null) { if (result.statusCode != 404) state.chatError = '商家会话暂时不可用，请下拉重试'; return }
+        if (page == null) { if (result.statusCode != 404) state.chatError = result.message.length > 0 ? result.message : '商家会话暂时不可用，请下拉重试'; return }
         const merged = reset ? [] as Array<ChatConversation> : state.chats.slice()
-        for (let i = 0; i < page.items.length; i++) { const row = page.items[i]; const index = merged.findIndex((item: ChatConversation): boolean => item.conversationUuid == row.conversationUuid); if (index >= 0) merged[index] = row; else merged.push(row) }
+        for (let i = 0; i < page.items.length; i++) { const row = page.items[i]; if (row.conversationType == 'AI') continue; const index = merged.findIndex((item: ChatConversation): boolean => item.conversationUuid == row.conversationUuid); if (index >= 0) merged[index] = row; else merged.push(row) }
         state.chats = merged; state.chatCursor = page.nextCursor; state.chatMore = page.hasMore
     } finally { if (version == state.version) { state.chatLoading = false; if (chatQueued && visible) { chatQueued = false; loadChats(true) } } }
 }
@@ -117,8 +132,6 @@ function conversationTime(value: string): string {
 }
 /** 打开通知设置页；返回时 onPageShow 会重新拉取列表，角标由设置页保存后立即重算。 */
 function openPreferences(): void { uni.navigateTo({ url: '/pages/notifications/preferences' }) }
-/** 返回上一页；消息通知现在作为「我的」下的二级页，必须有可见返回入口。 */
-function goBack(): void { backToAccount() }
 onPageShow(() => {
     state.statusBarHeight = uni.getWindowInfo().statusBarHeight
     const user = currentUser()
@@ -132,11 +145,24 @@ onUnload(() => { visible = false; state.version++; unsubscribeNotifications(chan
 <style>
 @import '../../styles/account.css';
 .conversation-page { background-color: #FDF6F0; }
-/* 消息通知与其它账户二级页共用骨架：白卡片、16px 圆角、卡片之间留 10px 呼吸。 */
+/* 状态栏占位只承接页面底色，不改变系统状态栏样式 */
+.conversation-status { background-color: #FDF6F0; }
+/* 一级 tab 页头与首页/排行榜/我的保持一致：橙色头部、浅橙引导语、白色标题，设置入口放右侧胶囊 */
+.conversation-hero { background-color: #E4572E; padding: 16px 20px 18px 20px; }
+.conversation-hero-top { display: flex; flex-direction: row; align-items: center; justify-content: space-between; }
+.conversation-hero-copy { flex: 1; min-width: 0; }
+.conversation-kicker { font-size: 12px; line-height: 18px; color: #FFE3D6; }
+.conversation-title { margin-top: 4px; font-size: 24px; line-height: 32px; font-weight: bold; color: #FFFFFF; }
+.conversation-settings { display: flex; flex-shrink: 0; width: 36px; height: 36px; margin-left: 12px; border-radius: 999px; background-color: rgba(255, 255, 255, 0.22); align-items: center; justify-content: center; }
+.conversation-settings-hover { background-color: rgba(255, 255, 255, 0.42); }
+.conversation-settings-icon { width: 19px; height: 19px; }
+/* 会话列表与其它账户页共用白卡片、16px 圆角与 6px 紧凑间距。 */
 .conversation-list { padding-bottom: 24px; }
-.conversation-entry { flex-direction: row; align-items: center; width: 100%; min-height: 76px; margin-bottom: 10px; padding: 14px; border-radius: 16px; background-color: #FFFFFF; }
+.conversation-entry { flex-direction: row; align-items: center; width: 100%; min-height: 76px; margin-bottom: 6px; padding: 14px; border-radius: 16px; background-color: #FFFFFF; }
 .conversation-entry-pressed { background-color: #F8EFE8; }
 .conversation-avatar { width: 46px; height: 46px; border-radius: 14px; flex-shrink: 0; margin-right: 12px; }
+/* AI 助手会话使用暖色底托住机器人图标，与店铺会话的窗口头像区分 */
+.conversation-avatar-ai { background-color: #FDF0E8; padding: 7px; }
 .conversation-copy { flex: 1; min-width: 0; }
 .conversation-name { color: #211C18; font-size: 15px; line-height: 22px; font-weight: bold; }
 .conversation-preview { color: #7A6C60; font-size: 12px; line-height: 18px; margin-top: 3px; }
@@ -147,11 +173,8 @@ onUnload(() => { visible = false; state.version++; unsubscribeNotifications(chan
 .conversation-error { padding: 14px; color: #B73920; font-size: 12px; line-height: 20px; }
 /* 无会话时的统一空态，沿用账户二级页的白卡片层级。 */
 .conversation-empty { padding: 28px 20px; }
-.notification-nav-action { display: flex; flex-shrink: 0; min-height: 44px; margin-left: auto; padding: 0 4px 0 12px; align-items: center; justify-content: center; }
-/* 设置入口使用齿轮图标，避免导航栏出现第二种文字操作，和返回箭头形成对称的图标习惯。 */
-.notification-nav-icon { width: 21px; height: 21px; }
 /* #ifdef WEB */
-.account-page .conversation-entry { flex-direction: row; }
+.account-page .conversation-hero-top, .account-page .conversation-entry { flex-direction: row; }
 .account-page .conversation-name, .account-page .conversation-preview { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
 /* #endif */
 </style>

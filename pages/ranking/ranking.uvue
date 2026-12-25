@@ -1,18 +1,19 @@
 <template>
     <view class="account-page ranking-page">
         <view class="ranking-status" :style="'height:' + statusBarHeight + 'px'"></view>
-        <view class="ranking-header">
-            <!-- 纯装饰销量柱形，不代表真实数值；固定占位，播放时不挤动标题和列表。 -->
-            <view class="ranking-motion">
-                <view class="ranking-motion-bar ranking-motion-second" :class="rankAnimationEntered ? '' : 'ranking-motion-pre'"></view>
-                <view class="ranking-motion-bar ranking-motion-first" :class="rankAnimationEntered ? '' : 'ranking-motion-pre'"></view>
-                <view class="ranking-motion-bar ranking-motion-third" :class="rankAnimationEntered ? '' : 'ranking-motion-pre'"></view>
-            </view>
-            <text class="ranking-kicker">点滴食光 · 人气之选</text>
-            <text class="ranking-title">排行榜</text>
-            <view class="ranking-heading-row"><text class="ranking-selected">销量榜</text><text class="ranking-scope">累计已支付 · TOP 50</text></view>
-        </view>
+        <!-- 页头放在滚动区内，与首页一致：下拉刷新从状态栏下方开始，页头随内容一起下移 -->
         <scroll-view class="account-scroll" direction="vertical" :refresher-enabled="refreshing || !loading" :refresher-triggered="refreshing" refresher-default-style="none" :refresher-threshold="72" refresher-background="#FDF6F0" @refresherrefresh="refreshPage">
+            <view class="ranking-header">
+                <!-- 纯装饰销量柱形，不代表真实数值；固定占位，播放时不挤动标题和列表。 -->
+                <view class="ranking-motion">
+                    <view class="ranking-motion-bar ranking-motion-second" :class="rankAnimationEntered ? '' : 'ranking-motion-pre'"></view>
+                    <view class="ranking-motion-bar ranking-motion-first" :class="rankAnimationEntered ? '' : 'ranking-motion-pre'"></view>
+                    <view class="ranking-motion-bar ranking-motion-third" :class="rankAnimationEntered ? '' : 'ranking-motion-pre'"></view>
+                </view>
+                <text class="ranking-kicker">点滴食光 · 人气之选</text>
+                <text class="ranking-title">排行榜</text>
+                <view class="ranking-heading-row"><text class="ranking-selected">销量榜</text><text class="ranking-scope">累计已支付 · TOP 50</text></view>
+            </view>
             <view class="ranking-content">
                 <text class="ranking-intro">按菜品售出份数排名，看看大家都在吃什么</text>
                 <text v-if="errorText.length > 0" class="account-error">{{ errorText }}</text>
@@ -154,8 +155,8 @@ onPageShow(() => {
 
 <style>
     @import '../../styles/account.css';
-    .ranking-status, .ranking-header { background-color: #E4572E; }
-    .ranking-header { position: relative; padding: 20px 24px 0 24px; }
+    .ranking-status { background-color: #FDF6F0; }
+    .ranking-header { background-color: #E4572E; position: relative; padding: 20px 24px 0 24px; }
     /* 使用原生支持的位移/透明度过渡；底部裁切让柱形从同一基线升起。 */
     .ranking-motion { position: absolute; right: 24px; top: 16px; width: 68px; height: 60px; flex-direction: row; align-items: flex-end; overflow: hidden; }
     .ranking-motion-bar { width: 16px; margin-left: 5px; border-top-left-radius: 5px; border-top-right-radius: 5px; opacity: 1; transform: translateY(0); transition-property: transform, opacity; transition-duration: 0.55s; transition-timing-function: ease-out; }

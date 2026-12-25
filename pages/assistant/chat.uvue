@@ -1,19 +1,21 @@
 <template>
     <view class="assistant-page">
-        <view :style="'height:' + statusBarHeight + 'px'"></view>
+        <view class="assistant-status-fill" :style="'height:' + statusBarHeight + 'px'"></view>
         <view class="assistant-nav">
-            <text class="assistant-back" @click="goBack">‹</text>
-            <text class="assistant-title">点餐助手</text>
+            <view class="assistant-back" hover-class="assistant-back-hover" @click="goBack">
+                <view class="assistant-back-icon"></view>
+            </view>
+            <text class="assistant-title">食光机器人</text>
             <view class="assistant-nav-actions">
-                <text class="assistant-memory" @click="openMemory">偏好</text>
-                <text class="assistant-clear" :class="clearing || sending ? 'disabled' : ''" @click="clearHistory">清空</text>
+                <text class="assistant-memory" hover-class="assistant-nav-action-hover" @click="openMemory">偏好</text>
+                <text class="assistant-clear" hover-class="assistant-nav-action-hover" :class="clearing || sending ? 'disabled' : ''" @click="clearHistory">清空</text>
             </view>
         </view>
         <scroll-view class="assistant-scroll" direction="vertical" :scroll-into-view="bottomId">
             <view class="assistant-messages">
                 <view v-for="item in messages" :key="item.id" class="assistant-message">
                     <view class="assistant-bubble" :class="item.fromUser ? 'assistant-user' : 'assistant-answer'">
-                        <text class="assistant-text">{{ item.text }}</text>
+                        <text class="assistant-text" :class="item.fromUser ? 'assistant-text-user' : ''">{{ item.text }}</text>
                     </view>
                     <view v-if="!item.fromUser && item.cards.length > 0" class="assistant-cards">
                         <view v-for="card in item.cards" :key="card.windowId + ':' + card.productId"
@@ -22,38 +24,85 @@
                                 <business-image :src="card.imageUrl" kind="product" :preview="false"></business-image>
                             </view>
                             <view class="assistant-card-body">
-                                <text class="assistant-card-name">{{ card.productName }}</text>
-                                <text class="assistant-card-window">{{ card.restaurantName }} {{ card.windowName }}</text>
+                                <text class="assistant-card-name" :max-lines="1">{{ card.productName }}</text>
+                                <text class="assistant-card-window" :max-lines="1">{{ card.restaurantName }} {{ card.windowName }}</text>
                                 <text class="assistant-card-price">¥{{ formatPrice(card.price) }}</text>
                             </view>
                         </view>
                     </view>
                     <view v-if="!item.fromUser && item.invocationId > 0" class="assistant-ratings">
-                        <text class="assistant-rating" :class="item.rating == 1 ? 'selected' : ''"
-                            @click="rate(item.id, 1)">赞</text>
-                        <text class="assistant-rating" :class="item.rating == -1 ? 'selected' : ''"
-                            @click="rate(item.id, -1)">踩</text>
+                        <view class="assistant-rating" :class="item.rating == 1 ? 'assistant-rating-on' : ''"
+                            hover-class="assistant-rating-hover" @click="rate(item.id, 1)">
+                            <image class="assistant-rating-icon"
+                                :src="item.rating == 1 ? '/static/assistant/thumb-up-active.svg' : '/static/assistant/thumb-up.svg'"
+                                mode="aspectFit"></image>
+                        </view>
+                        <view class="assistant-rating" :class="item.rating == -1 ? 'assistant-rating-on' : ''"
+                            hover-class="assistant-rating-hover" @click="rate(item.id, -1)">
+                            <image class="assistant-rating-icon"
+                                :src="item.rating == -1 ? '/static/assistant/thumb-down-active.svg' : '/static/assistant/thumb-down.svg'"
+                                mode="aspectFit"></image>
+                        </view>
                     </view>
                 </view>
                 <text v-if="sending" class="assistant-status">正在回答…</text>
                 <view id="assistant-bottom"></view>
             </view>
         </scroll-view>
-        <text v-if="errorText.length > 0" class="assistant-error">{{ errorText }}</text>
-        <view class="assistant-input">
-            <input class="assistant-field" v-model="draft" :maxlength="1000" placeholder="输入问题" @confirm="send" />
-            <text class="assistant-send" :class="sending ? 'disabled' : ''" @click="send">发送</text>
+        <view v-if="errorText.length > 0" class="assistant-error-bar">
+            <text class="assistant-error">{{ errorText }}</text>
+        </view>
+        <!-- 底部输入区：场景分段胶囊直接放在输入框上方，选中项白底浮起并高亮图标文字 -->
+        <view class="assistant-composer">
+            <view class="assistant-scene-tabs">
+                <view
+                    v-for="item in sceneOptions"
+                    :key="item.code"
+                    class="assistant-scene-tab"
+                    :class="activeScene == item.code ? 'assistant-scene-tab-on' : ''"
+                    hover-class="assistant-scene-tab-hover"
+                    @click="selectScene(item.code)"
+                >
+                    <image class="assistant-scene-icon" :src="activeScene == item.code ? item.iconActive : item.icon" mode="aspectFit"></image>
+                    <text class="assistant-scene-tab-text" :class="activeScene == item.code ? 'assistant-scene-tab-text-on' : ''">{{ item.label }}</text>
+                </view>
+            </view>
+            <view class="assistant-input">
+                <input class="assistant-field" v-model="draft" :maxlength="1000" :placeholder="currentPlaceholder()" confirm-type="send" @confirm="send" />
+                <view class="assistant-send" :class="sending ? 'disabled' : ''" hover-class="assistant-send-hover" @click="send">
+                    <text class="assistant-send-text">发送</text>
+                </view>
+            </view>
         </view>
     </view>
 </template>
 
 <script setup lang="uts">
 import { ref } from 'vue'
-import { streamAssistant, submitAssistantFeedback, clearAssistantHistory, AssistantMenuCard } from '../../api/ai-assistant.uts'
+import {
+    streamAssistant,
+    submitAssistantFeedback,
+    clearAssistantHistory,
+    fetchAssistantHistory,
+    parseAssistantHistory,
+    ASSISTANT_SCENE_OPTIONS,
+    normalizeAssistantScene,
+    AssistantMenuCard
+} from '../../api/ai-assistant.uts'
 import BusinessImage from '../../components/business-image/business-image.uvue'
 
 /** 每条回答保留调用编号，只有成功生成的回答允许评价。 */
 type Message = { id: number, text: string, fromUser: boolean, invocationId: number, rating: number, cards: Array<AssistantMenuCard> }
+
+/**
+ * 单个场景的会话标识缓存项：后端按 conversationId 复用 Spring AI 会话且不校验场景一致性，
+ * 因此切换场景必须换用该场景自己的 conversationId，否则点餐上下文会混进古诗或帮助问答。
+ */
+type SceneSession = { scene: string, conversationId: string }
+
+/** 本地持久化键：记住用户上次选择的场景，下次进入食光机器人时直接恢复。 */
+const SCENE_STORAGE_KEY = 'assistant_last_scene'
+
 const statusBarHeight = uni.getSystemInfoSync().statusBarHeight ?? 0
 const messages = ref<Array<Message>>([])
 const draft = ref('')
@@ -62,8 +111,123 @@ const clearing = ref(false)
 const ratingPending = ref(false)
 const errorText = ref('')
 const bottomId = ref('')
+const sceneOptions = ASSISTANT_SCENE_OPTIONS
+/** 当前选中的场景编码，在脚本底部 initSceneState 中从本机缓存恢复，默认 assistant。 */
+const activeScene = ref('assistant')
+/** 各场景各自的会话标识列表；页面内维护，保证来回切换场景时模型上下文互不串扰。 */
+const sceneSessions: Array<SceneSession> = []
+/** 当前激活场景的会话标识：空串表示该场景尚未开过会话，由服务端首次请求时创建。 */
 let conversationId = ''
 let nextId = 1
+/** 历史加载代次：切换场景、发送或清空都会递增，丢弃晚到的旧场景历史响应。 */
+let historyVersion = 0
+
+/**
+ * 读取本地记住的场景编码。
+ *
+ * <p>本地缓存损坏、读取异常或编码已不在学生白名单内时统一回落 assistant，绝不因缓存异常阻断页面。</p>
+ * @return 合法场景编码
+ */
+function readStoredScene(): string {
+    try {
+        const raw = uni.getStorageSync(SCENE_STORAGE_KEY)
+        const code = typeof raw == 'string' ? raw : ''
+        return normalizeAssistantScene(code)
+    } catch (_e) {
+        return normalizeAssistantScene('')
+    }
+}
+
+/** 保存用户场景偏好；写入失败只影响下次冷启动的默认值，不影响本次会话内切换。 */
+function persistScene(code: string): void {
+    try {
+        uni.setStorageSync(SCENE_STORAGE_KEY, code)
+    } catch (_e) {
+        // 存储空间不足或隐私模式下忽略持久化失败。
+    }
+}
+
+/** 查询某场景已缓存的会话标识，未开过会话返回空串。 */
+function findSceneConversation(scene: string): string {
+    for (let i = 0; i < sceneSessions.length; i++) {
+        if (sceneSessions[i].scene == scene) return sceneSessions[i].conversationId
+    }
+    return ''
+}
+
+/** 缓存某场景的会话标识；空串视为清除该场景记录，避免残留已清空的会话键。 */
+function rememberSceneConversation(scene: string, id: string): void {
+    for (let i = sceneSessions.length - 1; i >= 0; i--) {
+        if (sceneSessions[i].scene == scene) sceneSessions.splice(i, 1)
+    }
+    if (id.length > 0) sceneSessions.push({ scene: scene, conversationId: id })
+}
+
+/** 当前场景对应的输入框提示文案；兜底返回默认场景提示。 */
+function currentPlaceholder(): string {
+    for (let i = 0; i < sceneOptions.length; i++) {
+        if (sceneOptions[i].code == activeScene.value) return sceneOptions[i].placeholder
+    }
+    return sceneOptions[0].placeholder
+}
+
+/** 初始化场景状态：恢复上次选择的合法场景与其会话标识。放在函数定义后调用，避免先引用后定义。 */
+function initSceneState(): void {
+    activeScene.value = readStoredScene()
+    conversationId = findSceneConversation(activeScene.value)
+}
+initSceneState()
+
+/**
+ * 切换对话场景：切换到目标场景自己的会话与历史。
+ *
+ * <p>历史按「用户 + 场景」分段：切换后立即拉取目标场景的最近会话历史并替换屏幕消息，
+ * 同时恢复该场景的会话标识，后续提问续接同一上下文。流式回答或清空进行中禁止切换：
+ * 否则中途到达的 delta 会写进新场景上下文的消息流里，造成回答归属错乱。</p>
+ *
+ * @param code 目标场景编码
+ */
+function selectScene(code: string): void {
+    if (sending.value || clearing.value) return
+    const target = normalizeAssistantScene(code)
+    if (target == activeScene.value) return
+    // 先把旧场景最新会话标识存回缓存，再取出目标场景自己的标识（没有则置空让服务端新建）。
+    rememberSceneConversation(activeScene.value, conversationId)
+    activeScene.value = target
+    conversationId = findSceneConversation(target)
+    errorText.value = ''
+    persistScene(target)
+    loadHistory()
+}
+
+/**
+ * 拉取当前场景的最近会话历史并回填页面。
+ *
+ * <p>进入页面或切换场景时调用：拿到服务端会话标识后写回场景缓存，继续提问即续接同一上下文；
+ * 历史为空时清空屏幕消息并保持新会话状态。失败静默保留现状，不覆盖用户正在进行的对话。</p>
+ */
+async function loadHistory(): Promise<void> {
+    if (sending.value || clearing.value) return
+    const scene = activeScene.value
+    const version = ++historyVersion
+    const result = await fetchAssistantHistory(scene)
+    if (version != historyVersion || scene != activeScene.value || sending.value || clearing.value) return
+    if (!result.ok) return
+    const history = parseAssistantHistory(result)
+    if (history == null) return
+    if (history.conversationId.length > 0) {
+        rememberSceneConversation(scene, history.conversationId)
+        conversationId = history.conversationId
+    }
+    const restored: Array<Message> = []
+    for (let i = 0; i < history.messages.length; i++) {
+        const item = history.messages[i]
+        restored.push({ id: nextId++, text: item.text, fromUser: item.fromUser, invocationId: 0, rating: 0, cards: [] })
+    }
+    messages.value = restored
+    errorText.value = ''
+    if (restored.length > 0) scrollBottom()
+}
 
 /** 重新设置滚动目标，让新消息进入可见区域。 */
 function scrollBottom(): void {
@@ -80,10 +244,18 @@ function openCard(card: AssistantMenuCard): void {
 /** 与搜索页一致，价格固定展示两位小数。 */
 function formatPrice(value: number): string { return value.toFixed(2) }
 
-/** 每次只发送一轮，失败时保留问题供用户重新输入。 */
+/**
+ * 发送一轮消息：携带当前对话框内选中的场景编码，只走当前场景的会话标识。
+ *
+ * <p>失败时移除尚未产出正文的空气泡并展示服务端返回的错误原因（如场景未开放、配额超限），
+ * 保留用户原问题供修改重发；若用户在等待期间已重新输入内容，则不覆盖其新草稿。</p>
+ */
 async function send(): Promise<void> {
     const question = draft.value.trim()
-    if (sending.value || question.length == 0) return
+    if (sending.value || clearing.value || question.length == 0) return
+    const sceneAtSend = activeScene.value
+    // 发送开始即作废未返回的历史请求，避免旧历史回填覆盖本轮新消息。
+    historyVersion++
     sending.value = true
     errorText.value = ''
     messages.value.push({ id: nextId++, text: question, fromUser: true, invocationId: 0, rating: 0, cards: [] })
@@ -91,19 +263,27 @@ async function send(): Promise<void> {
     scrollBottom()
     const answerId = nextId++
     messages.value.push({ id: answerId, text: '', fromUser: false, invocationId: 0, rating: 0, cards: [] })
+    let streamError = ''
     const answer = await streamAssistant(question, conversationId, (text: string) => {
         const item = messages.value.find((message: Message): boolean => message.id == answerId)
         if (item != null) item.text += text
         scrollBottom()
+    }, sceneAtSend, (message: string) => {
+        streamError = message
     })
     if (answer != null) {
         conversationId = answer.conversationId
+        rememberSceneConversation(sceneAtSend, answer.conversationId)
         const item = messages.value.find((message: Message): boolean => message.id == answerId)
         if (item != null) { item.text = answer.answer; item.invocationId = answer.invocationId; item.cards = answer.cards }
     } else {
-        // 断流时保留已收到的正文，未完成的回答不开放评价。
-        errorText.value = '对话未完成，请重试'
-        draft.value = question
+        // 断流时保留已收到的正文片段；完全无内容则去掉空白占位气泡，避免页面上留下空白白块。
+        const item = messages.value.find((message: Message): boolean => message.id == answerId)
+        if (item != null && item.text.length == 0 && item.cards.length == 0) {
+            messages.value = messages.value.filter((message: Message): boolean => message.id != answerId)
+        }
+        errorText.value = streamError.length > 0 ? streamError : '对话未完成，请重试'
+        if (draft.value.trim().length == 0) draft.value = question
     }
     sending.value = false
     scrollBottom()
@@ -130,7 +310,7 @@ function openMemory(): void {
     uni.navigateTo({ url: '/pages/assistant/memory' })
 }
 
-/** 清空全部对话历史：确认后清理服务端对话数据并重置本地消息与会话标识，不影响已保存的长期偏好。 */
+/** 清空全部对话历史：确认后清理服务端对话数据并重置本地消息与各场景会话标识，不影响已保存的长期偏好。 */
 function clearHistory(): void {
     if (clearing.value || sending.value) return
     uni.showModal({
@@ -145,13 +325,15 @@ function clearHistory(): void {
     })
 }
 
-/** 调用清空接口，成功时重置本地状态，失败保留原消息并提示。 */
+/** 调用清空接口，成功时重置本地状态与各场景会话缓存，失败保留原消息并提示。 */
 async function doClearHistory(): Promise<void> {
     clearing.value = true
+    historyVersion++
     errorText.value = ''
     const result = await clearAssistantHistory()
     if (result.ok) {
         messages.value = []
+        sceneSessions.length = 0
         conversationId = ''
         bottomId.value = ''
         uni.showToast({ title: '对话历史已清空', icon: 'none' })
@@ -160,38 +342,67 @@ async function doClearHistory(): Promise<void> {
     }
     clearing.value = false
 }
+
+/** 页面每次显示时加载当前场景历史；从偏好页返回时屏幕已有消息，不重复覆盖。 */
+onPageShow(() => {
+    if (messages.value.length == 0) loadHistory()
+})
 </script>
 
 <style>
 .assistant-page { flex: 1; background-color: #fdf6f0; }
-.assistant-nav { height: 52px; flex-direction: row; align-items: center; padding: 0 16px; }
-.assistant-back { font-size: 30px; color: #593d2f; width: 38px; }
-.assistant-title { font-size: 18px; font-weight: 600; color: #38291f; }
-.assistant-nav-actions { margin-left: auto; flex-direction: row; align-items: center; }
-.assistant-memory { font-size: 14px; color: #593d2f; padding: 6px 12px 6px 4px; }
-.assistant-clear { font-size: 14px; color: #a34e17; padding: 6px 4px; }
-.assistant-scroll { flex: 1; }
+/* 状态栏占位必须自带页面底色：透明占位会让下层页面或窗口底色从沉浸式状态栏透出 */
+.assistant-status-fill { background-color: #fdf6f0; width: 100%; }
+.assistant-nav { height: 56px; flex-direction: row; align-items: center; padding: 0 16px 0 12px; background-color: #fdf6f0; }
+/* 返回按钮与账户二级页统一：白底圆角方块加 CSS 折线箭头，替代大小受字体影响的字符 ‹ */
+.assistant-back { display: flex; flex-direction: row; align-items: center; justify-content: center; flex-shrink: 0; width: 42px; height: 42px; border-radius: 14px; background-color: #FFFFFF; border-width: 1px; border-style: solid; border-color: #F1E5DA; }
+.assistant-back-hover { background-color: #FDF0E8; }
+.assistant-back-icon { width: 10px; height: 10px; margin-left: 4px; border-left-width: 2px; border-left-style: solid; border-left-color: #211C18; border-bottom-width: 2px; border-bottom-style: solid; border-bottom-color: #211C18; transform: rotate(45deg); }
+.assistant-title { font-size: 18px; font-weight: 600; color: #211C18; margin-left: 12px; }
+.assistant-nav-actions { margin-left: auto; display: flex; flex-direction: row; align-items: center; }
+.assistant-memory { font-size: 14px; color: #593d2f; padding: 6px 12px 6px 8px; }
+.assistant-clear { font-size: 14px; color: #a34e17; padding: 6px 4px 6px 8px; }
+.assistant-nav-action-hover { opacity: 0.6; }
+.assistant-scroll { flex: 1; min-height: 0; }
 .assistant-messages { padding: 16px; }
 .assistant-message { margin-bottom: 14px; }
-.assistant-bubble { padding: 12px; border-radius: 14px; max-width: 88%; }
-.assistant-user { align-self: flex-end; background-color: #f4d5b8; }
-.assistant-answer { align-self: flex-start; background-color: #ffffff; }
+.assistant-bubble { padding: 11px 14px; border-radius: 16px; max-width: 300px; }
+.assistant-user { align-self: flex-end; background-color: #E4572E; border-bottom-right-radius: 4px; }
+.assistant-answer { align-self: flex-start; background-color: #ffffff; border: 1px solid #F1E5DA; border-bottom-left-radius: 4px; }
 .assistant-text { color: #392b23; font-size: 15px; line-height: 23px; }
-.assistant-cards { align-self: flex-start; max-width: 88%; margin-top: 8px; }
+.assistant-text-user { color: #FFFFFF; }
+.assistant-cards { align-self: flex-start; width: 300px; max-width: 300px; margin-top: 8px; }
 .assistant-card { flex-direction: row; align-items: center; background-color: #ffffff; border: 1px solid #eedfd3; border-radius: 12px; padding: 8px; margin-bottom: 8px; }
 .assistant-card-pressed { background-color: #f7eee7; transform: scale(0.98); }
 .assistant-card-image { width: 56px; height: 56px; border-radius: 8px; overflow: hidden; }
 .assistant-card-body { flex: 1; margin-left: 10px; }
-.assistant-card-name { color: #392b23; font-size: 15px; font-weight: 600; lines: 1; text-overflow: ellipsis; }
-.assistant-card-window { color: #735c4c; font-size: 12px; lines: 1; text-overflow: ellipsis; }
-.assistant-card-price { color: #a34e17; font-size: 14px; font-weight: 600; }
-.assistant-ratings { flex-direction: row; margin-top: 6px; }
-.assistant-rating { padding: 5px 12px; color: #735c4c; font-size: 13px; }
-.selected { color: #a34e17; font-weight: 600; }
-.assistant-status, .assistant-error { font-size: 13px; color: #795a46; padding: 8px; }
-.assistant-error { color: #a44232; }
-.assistant-input { flex-direction: row; align-items: center; padding: 12px 16px; background-color: #ffffff; }
-.assistant-field { flex: 1; height: 42px; background-color: #f7eee7; border-radius: 10px; padding: 0 10px; }
-.assistant-send { margin-left: 12px; color: #a34e17; font-size: 16px; }
-.disabled { color: #a99b90; }
+.assistant-card-name { color: #392b23; font-size: 15px; font-weight: 600; }
+.assistant-card-window { color: #735c4c; font-size: 12px; margin-top: 2px; }
+.assistant-card-price { color: #C2410C; font-size: 14px; font-weight: 600; margin-top: 2px; }
+/* 赞踩反馈：拇指 SVG 图标按钮，选中时浅桃底 + 橙色高亮图标，比纯文字更直观 */
+.assistant-ratings { flex-direction: row; align-items: center; margin-top: 8px; }
+.assistant-rating { display: flex; flex-direction: row; align-items: center; justify-content: center; width: 34px; height: 30px; margin-right: 8px; border-radius: 10px; background-color: transparent; }
+.assistant-rating-on { background-color: #FDE7DC; }
+.assistant-rating-hover { background-color: #F6EEE7; }
+.assistant-rating-icon { width: 18px; height: 18px; }
+.assistant-status { font-size: 12px; color: #A2968B; padding-left: 6px; margin-bottom: 6px; }
+.assistant-error-bar { padding: 8px 16px 0 16px; background-color: #FDF6F0; }
+.assistant-error { font-size: 12px; line-height: 18px; color: #B73920; text-align: center; }
+
+/* 底部输入区：场景胶囊与输入框同属一个白色面板，视觉上明确场景属于对话本身 */
+.assistant-composer { background-color: #FFFFFF; border-top-width: 1px; border-top-style: solid; border-top-color: #F0E5DB; padding: 10px 16px 14px 16px; }
+/* 场景分段控件：整体浅暖底胶囊，选中段白底浮起带轻微阴影，与收藏/优惠券页分段样式一致 */
+.assistant-scene-tabs { display: flex; flex-direction: row; align-items: center; background-color: #F5ECE4; border-radius: 16px; padding: 3px; margin-bottom: 10px; }
+.assistant-scene-tab { flex: 1; display: flex; flex-direction: row; align-items: center; justify-content: center; height: 34px; border-radius: 13px; }
+.assistant-scene-tab-on { background-color: #FFFFFF; box-shadow: 0 2px 6px rgba(180, 120, 90, 0.14); }
+.assistant-scene-tab-hover { opacity: 0.75; }
+.assistant-scene-icon { width: 15px; height: 15px; margin-right: 4px; }
+.assistant-scene-tab-text { font-size: 13px; color: #8A7C70; }
+.assistant-scene-tab-text-on { color: #C2410C; font-weight: bold; }
+.assistant-input { display: flex; flex-direction: row; align-items: center; padding: 0; background-color: #FFFFFF; }
+.assistant-field { flex: 1; height: 44px; background-color: #F7F1EB; border-radius: 22px; padding: 0 16px; font-size: 14px; color: #38291f; }
+.assistant-send { flex-shrink: 0; display: flex; flex-direction: row; align-items: center; justify-content: center; height: 44px; margin-left: 10px; padding-left: 20px; padding-right: 20px; border-radius: 22px; background-color: #E4572E; }
+.assistant-send-hover { background-color: #C2410C; }
+.assistant-send-text { font-size: 15px; font-weight: bold; color: #FFFFFF; }
+.disabled { opacity: 0.45; }
 </style>

@@ -385,9 +385,9 @@ onReady(() => {
 
 	/* ---------- 品牌区 ---------- */
 
-	/* 状态栏底色：与品牌区同色，让头部整块连贯 */
+	/* 状态栏占位只承接页面底色，不改变系统状态栏样式 */
 	.statusfill {
-		background-color: #E4572E;
+		background-color: #FDF6F0;
 	}
 
 	.brand {

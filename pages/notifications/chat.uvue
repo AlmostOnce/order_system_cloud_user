@@ -2,14 +2,14 @@
     <view class="chat-page" :style="'padding-bottom:' + keyboardHeight + 'px'">
         <view class="chat-status-fill" :style="'height:' + statusBarHeight + 'px'"></view>
         <view class="chat-nav"><view class="chat-back" @click="goBack"><view class="account-back-icon"></view></view><text class="chat-title" :max-lines="1">{{ title }}</text><view class="chat-spacer"></view></view>
-        <view id="chat-order-anchor" class="chat-order" @click="openOrder"><text class="chat-order-text" :max-lines="1">订单 {{ orderNo }}</text><text class="chat-order-link">{{ orderExpanded ? '收起订单' : '查看订单' }}</text></view>
+        <view v-if="orderNo.length > 0" id="chat-order-anchor" class="chat-order" @click="openOrder"><text class="chat-order-text" :max-lines="1">订单 {{ orderNo }}</text><text class="chat-order-link">{{ orderExpanded ? '收起订单' : '查看订单' }}</text></view>
         <scroll-view class="chat-messages" direction="vertical" :scroll-into-view="scrollTarget" @scrolltoupper="older" @scroll="scrolled" @scrolltolower="reachedBottom">
             <text v-if="loadingOlder" class="chat-tip">正在加载更早消息…</text>
             <text v-if="errorText.length > 0" class="chat-tip">{{ errorText }}</text>
-            <text v-if="items.length == 0 && !loading" class="chat-tip">可以在这里与商家沟通订单</text>
-            <view v-for="item in visibleItems" :key="item.messageUuid" :id="'message-' + item.messageUuid" class="chat-row" :class="item.senderUuid == userUuid ? 'chat-row-self' : ''">
-                <view class="chat-avatar"><business-image :src="item.senderUuid == userUuid ? avatarUrl : ''" :kind="item.senderUuid == userUuid ? 'avatar' : 'window'" :preview="false"></business-image></view>
-                <view class="chat-message-copy" :style="'max-width:' + messageMaxWidth + 'px'" :class="item.senderUuid == userUuid ? 'chat-message-copy-self' : '' "><text v-if="item.senderUuid != userUuid" class="chat-sender">{{ item.senderUuid == userUuid ? '我' : item.senderName }}</text><view :id="'bubble-' + item.messageUuid" class="chat-bubble" @longpress="messageActions(item)" :class="item.senderUuid == userUuid ? 'chat-bubble-self' : ''"><text class="chat-content">{{ item.revokedAt.length > 0 ? '该消息已撤回' : item.content }}</text></view><view class="chat-message-meta"><text class="chat-time">{{ item.createdAt.substring(5,16).replace('T', ' ') }}</text><text v-if="item.senderUuid == userUuid && item.revokedAt.length == 0 && peerReadSeq >= 0" class="chat-receipt" :class="item.seq <= peerReadSeq ? 'chat-receipt-read' : ''">{{ item.seq <= peerReadSeq ? '已读' : '未读' }}</text></view></view>
+            <text v-if="items.length == 0 && !loading" class="chat-tip">{{ conversationType == 'AI' ? '暂无消息' : '可以在这里与商家沟通订单' }}</text>
+            <view v-for="item in visibleItems" :key="item.messageUuid" :id="'message-' + item.messageUuid" class="chat-row" :class="isSelf(item) ? 'chat-row-self' : ''">
+                <view class="chat-avatar"><image v-if="item.senderSide == 'AI'" class="chat-ai-avatar" src="/static/assistant/robot.svg" mode="aspectFit"></image><business-image v-else :src="isSelf(item) ? avatarUrl : ''" :kind="isSelf(item) ? 'avatar' : 'window'" :preview="false"></business-image></view>
+                <view class="chat-message-copy" :style="'max-width:' + messageMaxWidth + 'px'" :class="isSelf(item) ? 'chat-message-copy-self' : '' "><text v-if="!isSelf(item)" class="chat-sender">{{ item.senderSide == 'AI' ? '食光机器人' : item.senderName }}</text><view :id="'bubble-' + item.messageUuid" class="chat-bubble" @longpress="messageActions(item)" :class="isSelf(item) ? 'chat-bubble-self' : ''"><text class="chat-content">{{ item.revokedAt.length > 0 ? '该消息已撤回' : item.content }}</text></view><view class="chat-message-meta"><text class="chat-time">{{ item.createdAt.substring(5,16).replace('T', ' ') }}</text><text v-if="isSelf(item) && conversationType != 'AI' && item.revokedAt.length == 0 && peerReadSeq >= 0" class="chat-receipt" :class="item.seq <= peerReadSeq ? 'chat-receipt-read' : ''">{{ item.seq <= peerReadSeq ? '已读' : '未读' }}</text></view></view>
             </view>
             <!-- 待确认消息与已发送消息使用相同头像和气泡，重试入口不再撑成独立大卡片。 -->
             <view v-for="item in pending" :key="item.id" class="chat-row chat-row-self">
@@ -18,8 +18,8 @@
             </view>
             <view id="chat-bottom" class="chat-bottom"></view>
         </scroll-view>
-        <text v-if="!canSend && ready" class="chat-readonly">沟通期限已结束，可查看历史消息</text>
-        <view v-else class="chat-composer"><view class="chat-input-box"><textarea class="chat-input" v-model="draft" :maxlength="500" :disabled="!ready" :adjust-position="false" :auto-height="true" placeholder="输入消息…" placeholder-style="font-size:14px;color:#999999;" @keyboardheightchange="keyboardChanged" /></view><button class="chat-send button-text button-text-44" :disabled="sending || !ready || draft.trim().length == 0" @click="send">发送</button></view>
+        <text v-if="!canSend && ready" class="chat-readonly">{{ conversationType == 'AI' ? 'AI 助手消息仅供查看，可前往食光机器人继续提问' : '沟通期限已结束，可查看历史消息' }}</text>
+        <view v-else class="chat-composer"><view class="chat-input-box"><textarea class="chat-input" v-model="draft" :maxlength="500" :disabled="!ready" :adjust-position="false" :auto-height="true" placeholder="输入消息…" placeholder-style="font-size:14px;color:#A2968B;" @keyboardheightchange="keyboardChanged" /></view><button class="chat-send button-text button-text-44" :disabled="sending || !ready || draft.trim().length == 0" @click="send">发送</button></view>
         <!-- 订单详情独立悬浮，不占聊天列表高度；点击空白或关闭收起，保留原滚动位置。 -->
         <view v-if="orderExpanded" class="chat-order-mask" @click="closeOrderSummary">
             <view class="chat-order-summary" :style="'top:' + orderPanelTop + 'px'" @click.stop="ignoreMenuClick">
@@ -63,8 +63,10 @@ type PendingMessage = { id: string, content: string, sending: boolean }
 // syncedSeq是HTTP补拉水位，不能用ACK中的较大序号代替，否则会跳过尚未补齐的中间消息。
 // lastReadSeq是本页已提交的阅读水位，与已同步序号分离，避免“收到”被误认为“已读”。
 // 订单摘要仅在用户展开时加载，不改变聊天同步游标或占用另一页面。
-const state = reactive({ menuVisible: false, menuArrowLeft: 24, menuLeft: 0, menuTop: 0, menuWidth: 0, menuBelow: false, menuActions: [] as Array<string>, windowWidth: 0, hiddenIds: [] as Array<string>, peerReadSeq: -1, messageMaxWidth: 240, orderPanelTop: 100, orderExpanded: false, orderLoading: false, orderSummary: null as CustomerOrder | null, conversationUuid: '', userUuid: '', avatarUrl: '', title: '联系商家', orderId: 0, orderNo: '', items: [] as Array<ChatMessage>, pending: [] as Array<PendingMessage>, draft: '', sending: false, ready: false, canSend: false, loading: false, loadingOlder: false, hasOlder: false, olderSeq: 0, syncedSeq: 0, lastReadSeq: 0, statusBarHeight: 0, windowHeight: 0, keyboardHeight: 0, scrollTarget: '', errorText: '' })
-const { orderPanelTop, keyboardHeight, menuArrowLeft, menuVisible, menuLeft, menuTop, menuWidth, menuBelow, menuActions, peerReadSeq, messageMaxWidth, orderExpanded, orderLoading, orderSummary, userUuid, avatarUrl, title, orderNo, items, pending, draft, sending, ready, canSend, loading, loadingOlder, statusBarHeight, scrollTarget, errorText } = toRefs(state)
+const state = reactive({ conversationType: 'ORDER', menuVisible: false, menuArrowLeft: 24, menuLeft: 0, menuTop: 0, menuWidth: 0, menuBelow: false, menuActions: [] as Array<string>, windowWidth: 0, hiddenIds: [] as Array<string>, peerReadSeq: -1, messageMaxWidth: 240, orderPanelTop: 100, orderExpanded: false, orderLoading: false, orderSummary: null as CustomerOrder | null, conversationUuid: '', userUuid: '', avatarUrl: '', title: '联系商家', orderId: 0, orderNo: '', items: [] as Array<ChatMessage>, pending: [] as Array<PendingMessage>, draft: '', sending: false, ready: false, canSend: false, loading: false, loadingOlder: false, hasOlder: false, olderSeq: 0, syncedSeq: 0, lastReadSeq: 0, statusBarHeight: 0, windowHeight: 0, keyboardHeight: 0, scrollTarget: '', errorText: '' })
+const { conversationType, orderPanelTop, keyboardHeight, menuArrowLeft, menuVisible, menuLeft, menuTop, menuWidth, menuBelow, menuActions, peerReadSeq, messageMaxWidth, orderExpanded, orderLoading, orderSummary, userUuid, avatarUrl, title, orderNo, items, pending, draft, sending, ready, canSend, loading, loadingOlder, statusBarHeight, scrollTarget, errorText } = toRefs(state)
+/** AI 助手回答与顾客共用 senderUuid，但 senderSide 为 AI，必须显示在左侧而不是本人气泡。 */
+function isSelf(item: ChatMessage): boolean { return item.senderUuid == state.userUuid && item.senderSide != 'AI' }
 // 删除只影响渲染，原序号仍参与同步和已读水位，避免翻页重复加载已删除消息。
 const visibleItems = computed((): Array<ChatMessage> => state.items.filter((m: ChatMessage): boolean => !state.hiddenIds.includes(m.messageUuid) && !state.hiddenIds.includes(m.clientMessageId)))
 // 窗口尺寸只用于浮层防越界，页面占位由原生flex容器决定，避免读取上一Tab的旧高度。
@@ -108,7 +110,7 @@ async function sync(): Promise<void> {
         const detail = await fetchChatDetail(state.conversationUuid); if (!alive(v)) return
         const chat = parseChatConversation(chatPayload(detail))
         if (chat == null) { state.ready = false; state.errorText = detail.message.length > 0 ? detail.message : '会话暂时不可用'; return }
-        state.title = chat.windowName; state.orderId = chat.orderId; state.orderNo = chat.orderNo; state.canSend = chat.canSend;
+        state.title = chat.conversationType == 'AI' ? '食光机器人' : chat.windowName; state.conversationType = chat.conversationType; state.orderId = chat.orderId; state.orderNo = chat.orderNo; state.canSend = chat.canSend;
         // 阅读回执跟随会话变化补查；同一会话水位只前进，不因迟到响应从已读退回未读。
         state.peerReadSeq = Math.max(state.peerReadSeq, chat.peerReadSeq); state.ready = true
         let more = true
@@ -170,7 +172,7 @@ function copyMessage(content: string): void { uni.setClipboardData({ data: conte
 function canRevoke(item: ChatMessage): boolean {
     const created = Date.parse(item.createdAt.replace(' ', 'T') + (/[Zz]|[+-][0-9]{2}:[0-9]{2}$/.test(item.createdAt) ? '' : '+08:00'))
     const age = Date.now() - created
-    return item.senderUuid == state.userUuid && item.revokedAt.length == 0 && age >= 0 && age <= 600000
+    return item.senderSide != 'AI' && item.senderUuid == state.userUuid && item.revokedAt.length == 0 && age >= 0 && age <= 600000
 }
 /** 本机删除先保存UUID，再过滤渲染；不发送服务端删除请求，不影响对方。 */
 function deleteLocal(item: ChatMessage): void {
@@ -293,61 +295,62 @@ onUnload(() => { leave(); state.draft = ''; state.pending = [] })
 </script>
 <style>
 @import '../../styles/account.css';
-/* 页面由原生容器分配整屏高度；只有消息区伸缩，导航和输入区保持实际高度。 */
-.chat-page { flex: 1; min-height: 0; position: relative; background-color: #F1F1F1; flex-direction: column; }
-.chat-status-fill { flex-shrink: 0; }
-.chat-nav { flex-shrink: 0; height: 52px; flex-direction: row; align-items: center; background-color: #F5F5F5; }
-.chat-back { width: 48px; height: 48px; align-items: center; justify-content: center; }
-.chat-title { flex: 1; font-size: 17px; line-height: 24px; font-weight: bold; text-align: center; color: #252525; }
-.chat-spacer { width: 48px; }
-.chat-order { flex-shrink: 0; padding: 9px 16px; background-color: #FFFFFF; flex-direction: row; align-items: center; }
-.chat-order-text { flex: 1; font-size: 12px; color: #888888; }
+/* 页面由原生容器分配整屏高度；只有消息区伸缩，导航和输入区保持实际高度。配色与账户二级页统一为暖色底。 */
+.chat-page { flex: 1; min-height: 0; position: relative; background-color: #FDF6F0; flex-direction: column; }
+.chat-status-fill { flex-shrink: 0; background-color: #FDF6F0; }
+.chat-nav { flex-shrink: 0; height: 52px; flex-direction: row; align-items: center; padding: 4px 16px 6px 8px; background-color: #FDF6F0; }
+.chat-back { display: flex; width: 44px; height: 44px; border-radius: 14px; background-color: #FFFFFF; align-items: center; justify-content: center; }
+.chat-title { flex: 1; min-width: 0; margin-left: 12px; font-size: 18px; line-height: 24px; font-weight: bold; text-align: left; color: #211C18; }
+.chat-spacer { width: 0; }
+.chat-order { flex-shrink: 0; padding: 9px 16px; background-color: #FFFFFF; border-bottom-width: 1px; border-bottom-style: solid; border-bottom-color: #F4EBE4; flex-direction: row; align-items: center; }
+.chat-order-text { flex: 1; font-size: 12px; color: #7A6C60; }
 .chat-order-link { font-size: 12px; color: #C2410C; }
 .chat-order-mask { position: fixed; left: 0; right: 0; top: 0; bottom: 0; z-index: 90; background-color: rgba(0, 0, 0, 0.12); }
-.chat-order-summary { position: absolute; left: 12px; right: 12px; padding: 12px 14px; border-radius: 12px; background-color: #FFFFFF; border-top-width: 1px; border-top-color: #F1F1F1; }
+.chat-order-summary { position: absolute; left: 12px; right: 12px; padding: 12px 14px; border-radius: 16px; background-color: #FFFFFF; border-width: 1px; border-style: solid; border-color: #F1E5DA; }
 .chat-summary-toolbar { flex-direction: row; align-items: center; margin-bottom: 8px; }
 .chat-summary-close { min-width: 44px; height: 36px; align-items: center; justify-content: center; }
 .chat-summary-head { flex-direction: row; align-items: center; margin-bottom: 6px; }
-.chat-summary-name { flex: 1; font-size: 13px; line-height: 20px; color: #333333; font-weight: bold; }
+.chat-summary-name { flex: 1; font-size: 13px; line-height: 20px; color: #211C18; font-weight: bold; }
 .chat-summary-status { font-size: 12px; color: #C2410C; }
 .chat-order-lines { flex-shrink: 0; }
 .chat-summary-line { flex-direction: row; align-items: center; padding: 3px 0; }
-.chat-summary-product { flex: 1; font-size: 12px; line-height: 20px; color: #555555; }
-.chat-summary-quantity { width: 36px; font-size: 12px; color: #888888; text-align: right; }
-.chat-summary-price { width: 66px; font-size: 12px; color: #555555; text-align: right; }
+.chat-summary-product { flex: 1; font-size: 12px; line-height: 20px; color: #4A4038; }
+.chat-summary-quantity { width: 36px; font-size: 12px; color: #7A6C60; text-align: right; }
+.chat-summary-price { width: 66px; font-size: 12px; color: #4A4038; text-align: right; }
 /* 优惠金额使用与订单页一致的暖栗色，避免把商品原价和实际减免混淆。 */
 .chat-coupon-discount { font-size: 12px; line-height: 20px; font-weight: 600; color: #8D3C27; }
 .chat-summary-total { flex-direction: row; align-items: center; justify-content: space-between; margin-top: 6px; }
 .chat-summary-amount { font-size: 14px; line-height: 22px; color: #C2410C; font-weight: bold; }
-.chat-order-note { font-size: 12px; line-height: 20px; color: #888888; }
+.chat-order-note { font-size: 12px; line-height: 20px; color: #7A6C60; }
 .chat-order-reload { min-height: 40px; justify-content: center; }
 .chat-messages { flex: 1; min-height: 0; }
 .chat-row { margin: 12px 14px; flex-direction: row; align-items: flex-start; }
 .chat-row-self { flex-direction: row-reverse; }
-.chat-avatar { width: 36px; height: 36px; border-radius: 8px; flex-shrink: 0; overflow: hidden; }
+.chat-avatar { width: 36px; height: 36px; border-radius: 10px; flex-shrink: 0; overflow: hidden; }
+.chat-ai-avatar { width: 36px; height: 36px; border-radius: 10px; background-color: #FDF0E8; padding: 5px; }
 .chat-message-copy { flex-shrink: 1; margin: 0 9px; align-items: flex-start; }
 .chat-message-copy-self { align-items: flex-end; }
-.chat-sender { font-size: 11px; line-height: 17px; color: #999999; margin-bottom: 3px; }
-.chat-bubble { padding: 10px 12px; background-color: #FFFFFF; border-radius: 10px; }
-.chat-bubble-self { background-color: #FBE3D5; }
-.chat-content { font-size: 14px; line-height: 22px; color: #2B2724; }
+.chat-sender { font-size: 11px; line-height: 17px; color: #7A6C60; margin-bottom: 3px; }
+.chat-bubble { padding: 10px 12px; background-color: #FFFFFF; border-width: 1px; border-style: solid; border-color: #F1E5DA; border-radius: 4px 14px 14px 14px; }
+.chat-bubble-self { background-color: #FBE3D5; border-color: #F5D3BF; border-radius: 14px 4px 14px 14px; }
+.chat-content { font-size: 14px; line-height: 22px; color: #211C18; }
 .chat-message-meta { flex-direction: row; align-items: center; }
-.chat-receipt { margin-top: 4px; margin-left: 6px; font-size: 10px; line-height: 16px; color: #999999; }
+.chat-receipt { margin-top: 4px; margin-left: 6px; font-size: 10px; line-height: 16px; color: #A2968B; }
 .chat-receipt-read { color: #4B8062; }
-.chat-time { margin-top: 4px; font-size: 10px; line-height: 16px; color: #999999; }
-.chat-tip { padding: 12px 16px; font-size: 12px; line-height: 19px; color: #888888; text-align: center; }
+.chat-time { margin-top: 4px; font-size: 10px; line-height: 16px; color: #A2968B; }
+.chat-tip { padding: 12px 16px; font-size: 12px; line-height: 19px; color: #7A6C60; text-align: center; }
 .chat-send-state { flex-direction: row; align-items: center; }
 .chat-retry { min-height: 32px; padding: 0 8px; margin-left: 4px; align-items: center; justify-content: center; }
 .chat-retry-text { font-size: 12px; line-height: 18px; color: #C2410C; }
 .chat-bottom { height: 10px; }
 /* 输入区固定占据底部布局，页面整体随键盘缩高；不把输入框插入可滚动历史中。 */
-.chat-composer { flex-shrink: 0; flex-direction: row; align-items: flex-end; padding: 8px 12px 14px; background-color: #F8F8F8; }
+.chat-composer { flex-shrink: 0; flex-direction: row; align-items: flex-end; padding: 8px 12px 14px; background-color: #FDF6F0; border-top-width: 1px; border-top-style: solid; border-top-color: #F4EBE4; }
 /* 外框占据发送按钮以外的固定可用宽度；文字换行后自动增高，最多五行，随后框内滚动。
    不按文字长度扩大横向宽度，避免将发送按钮挤出屏幕。 */
-.chat-input-box { flex: 1; min-height: 44px; max-height: 120px; padding: 10px; justify-content: center; border-radius: 9px; background-color: #FFFFFF; }
-.chat-input { width: 100%; min-height: 24px; max-height: 100px; padding: 0; font-size: 14px; line-height: 20px; color: #252525; }
-.chat-send { width: 60px; height: 44px; line-height: 44px; padding: 0; margin: 0 0 0 9px; border-width: 0; border-radius: 9px; font-size: 14px; color: #FFFFFF; background-color: #E4572E; }
-.chat-readonly { flex-shrink: 0; padding: 16px; font-size: 12px; line-height: 20px; color: #888888; text-align: center; background-color: #F8F8F8; }
+.chat-input-box { flex: 1; min-height: 44px; max-height: 120px; padding: 10px; justify-content: center; border-width: 1px; border-style: solid; border-color: #EADDD1; border-radius: 12px; background-color: #FFFFFF; }
+.chat-input { width: 100%; min-height: 24px; max-height: 100px; padding: 0; font-size: 14px; line-height: 20px; color: #211C18; }
+.chat-send { width: 60px; height: 44px; line-height: 44px; padding: 0; margin: 0 0 0 9px; border-width: 0; border-radius: 12px; font-size: 14px; color: #FFFFFF; background-color: #E4572E; }
+.chat-readonly { flex-shrink: 0; padding: 16px; font-size: 12px; line-height: 20px; color: #7A6C60; text-align: center; background-color: #FDF6F0; border-top-width: 1px; border-top-style: solid; border-top-color: #F4EBE4; }
 /* 原生view/text构建贴近气泡的深色菜单，不依赖伪元素、滤镜或网页定位接口。 */
 .chat-menu-mask { position: absolute; left: 0; right: 0; top: 0; bottom: 0; z-index: 100; }
 .chat-context-menu { position: absolute; height: 48px; border-radius: 9px; background-color: #333333; }

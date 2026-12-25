@@ -1,40 +1,55 @@
 <template>
-	<view class="account-page account-secondary">
+	<view class="account-page account-secondary pref-page">
 		<view class="account-status vapor-account-secondary--account-status" :style="'height:' + statusBarHeight + 'px'"></view>
 		<view class="account-nav vapor-account-secondary--account-nav">
-			<view class="account-back vapor-account-secondary--account-back" @click="goBack">
+			<view class="account-back vapor-account-secondary--account-back" hover-class="pref-back-hover" @click="goBack">
 				<view class="account-back-icon"></view>
 			</view>
-			<text class="account-title">通知设置</text>
+			<text class="account-title">消息设置</text>
 		</view>
 		<scroll-view class="account-scroll" direction="vertical">
-			<view class="account-content vapor-account-secondary--account-content">
-				<view v-if="loading" class="account-card vapor-account-secondary--account-card">
-					<text class="account-heading">正在读取通知设置</text>
-					<text class="account-note">请稍候。</text>
+			<view class="account-content pref-content vapor-account-secondary--account-content">
+				<view v-if="loading" class="account-card pref-state-card vapor-account-secondary--account-card">
+					<text class="account-heading">正在读取消息设置</text>
+					<text class="pref-state-note">请稍候</text>
 				</view>
 
-				<view v-else-if="loadError.length > 0" class="account-card vapor-account-secondary--account-card">
-					<text class="account-heading">暂时无法读取通知设置</text>
+				<view v-else-if="loadError.length > 0" class="account-card pref-state-card vapor-account-secondary--account-card">
+					<text class="account-heading">暂时无法读取消息设置</text>
 					<text class="account-error">{{ loadError }}</text>
-					<button class="account-primary vapor-account-secondary--account-primary account-primary-text button-text button-text-50" @click="load">重新加载</button>
+					<button class="account-primary vapor-account-secondary--account-primary account-primary-text pref-retry-btn button-text button-text-50" hover-class="pref-retry-hover" @click="load">重新加载</button>
 				</view>
 
 				<view v-else>
-					<text class="pref-intro">关闭后仍可在消息中心查看记录，不再实时提示，也不计入未读红点。</text>
-					<view class="account-card vapor-account-secondary--account-card">
-						<view v-for="(item, index) in items" :key="item.category" class="pref-row" :class="index > 0 ? 'pref-row-divided' : ''" @click="toggle(item)">
-							<view class="pref-copy">
-								<text class="pref-label">{{ item.label }}</text>
-								<text class="pref-desc">{{ item.description }}</text>
-								<text v-if="saving == item.category" class="pref-saving">正在保存…</text>
-							</view>
-							<view class="pref-toggle" :class="item.enabled ? 'pref-toggle-on' : 'pref-toggle-off'">
-								<view class="pref-knob"></view>
+					<!-- 顶部摘要：汇总当前开启数量并一句话说明关闭后的效果，替代原先卡外大段说明 -->
+					<view class="pref-summary">
+						<view class="pref-summary-icon">
+							<image class="pref-summary-image" src="/static/notifications/pref-bell.svg" mode="aspectFit"></image>
+						</view>
+						<view class="pref-summary-copy">
+							<text class="pref-summary-title">已开启 {{ enabledCount() }} / {{ items.length }} 项</text>
+							<text class="pref-summary-note">关闭后不实时提醒，消息记录仍保留</text>
+						</view>
+					</view>
+
+					<!-- 分类开关列表：每行独立图标底色，开关使用位移过渡，保存中整行轻压暗不跳动 -->
+					<view class="account-card pref-list-card vapor-account-secondary--account-card">
+						<view v-for="(item, index) in items" :key="item.category" class="pref-item">
+							<view v-if="index > 0" class="pref-divider"></view>
+							<view class="pref-row" :class="saving == item.category ? 'pref-row-saving' : ''" hover-class="pref-row-hover" @click="toggle(item)">
+								<view class="pref-icon" :class="categoryIconClass(item.category)">
+									<image class="pref-icon-image" :src="categoryIcon(item.category)" mode="aspectFit"></image>
+								</view>
+								<view class="pref-copy">
+									<text class="pref-label">{{ item.label }}</text>
+									<text class="pref-desc">{{ item.description }}</text>
+								</view>
+								<view class="pref-toggle" :class="item.enabled ? 'pref-toggle-on' : 'pref-toggle-off'">
+									<view class="pref-knob" :class="item.enabled ? 'pref-knob-on' : ''"></view>
+								</view>
 							</view>
 						</view>
 					</view>
-					<text class="pref-footnote">设置立即生效，并同步到当前账号的所有设备。</text>
 				</view>
 			</view>
 		</scroll-view>
@@ -60,25 +75,69 @@ const state = reactive({
 
 const { statusBarHeight, loading, loadError, saving, items } = toRefs(state)
 
+/**
+ * 统计当前已开启的通知分类数，供顶部摘要卡实时展示「已开启 X / Y 项」。
+ *
+ * <p>保存成功后 state.items 由服务端完整列表替换，本计数随之自动刷新，无需单独维护计数状态。</p>
+ * @return 已开启的分类条数
+ */
+function enabledCount(): number {
+	let count = 0
+	for (let i = 0; i < state.items.length; i++) {
+		if (state.items[i].enabled) count++
+	}
+	return count
+}
+
+/**
+ * 按后端 NotificationCategory 编码映射分类图标路径。
+ *
+ * <p>未识别的新增分类回落到通用铃铛图标，保证后端后续扩充分类时前端只显示默认图标而不会破图。</p>
+ * @param category 通知分类编码（如 ORDER、CHAT）
+ * @return 本地 static 目录下的图标路径
+ */
+function categoryIcon(category: string): string {
+	if (category == 'ORDER') return '/static/notifications/pref-order.svg'
+	if (category == 'SUPPORT') return '/static/notifications/pref-support.svg'
+	if (category == 'COUPON') return '/static/notifications/pref-coupon.svg'
+	if (category == 'CHAT') return '/static/notifications/pref-chat.svg'
+	if (category == 'REVIEW') return '/static/notifications/pref-review.svg'
+	return '/static/notifications/pref-bell.svg'
+}
+
+/**
+ * 返回分类图标配色容器类名，与 categoryIcon 的图标主色一一对应；未知分类使用暖橙底色兜底。
+ * @param category 通知分类编码
+ * @return 页面内定义的图标背景类名
+ */
+function categoryIconClass(category: string): string {
+	if (category == 'ORDER') return 'pref-icon-order'
+	if (category == 'SUPPORT') return 'pref-icon-support'
+	if (category == 'COUPON') return 'pref-icon-coupon'
+	if (category == 'CHAT') return 'pref-icon-chat'
+	if (category == 'REVIEW') return 'pref-icon-review'
+	return 'pref-icon-default'
+}
+
 /** 返回消息通知页；保存中禁止离开，避免用户误以为离开会取消尚未完成的保存。 */
 function goBack(): void {
 	if (state.saving.length > 0) return
 	uni.navigateBack()
 }
 
-/** 读取三类通知开关；未保存过的分类由服务端按默认开启返回。 */
+/** 读取各类通知开关；未保存过的分类由服务端按默认开启返回，失败展示可重试的错误卡。 */
 function load(): void {
 	state.loading = true
 	state.loadError = ''
 	fetchNotificationPreferences().then((result: HttpResult) => {
 		state.loading = false
 		if (!result.ok) {
-			state.loadError = result.message.length > 0 ? result.message : '暂时无法读取通知设置，请稍后重试'
+			state.loadError = result.message.length > 0 ? result.message : '暂时无法读取消息设置，请稍后重试'
 			return
 		}
 		const parsed = parseNotificationPreferences(result)
 		if (parsed == null) {
-			state.loadError = '通知设置响应异常，请稍后重试'
+			state.loadError = '消息设置响应异常，请稍后重试'
 			return
 		}
 		state.items = parsed
@@ -93,7 +152,7 @@ function load(): void {
  * 点击整行切换开关。
  *
  * 同一时间只允许一个保存请求，避免快速连点造成请求乱序覆盖；
- * 保存成功后用服务端返回的完整列表刷新界面，并重算角标。
+ * 保存成功前不乐观翻转开关，直接以服务端返回的完整列表刷新界面并同步未读角标，失败不会出现假开启。
  */
 function toggle(item: NotificationPreference): void {
 	if (state.saving.length > 0) return
@@ -107,7 +166,7 @@ function toggle(item: NotificationPreference): void {
 		}
 		const parsed = parseNotificationPreferences(result)
 		if (parsed == null) {
-			toast('通知设置响应异常，请稍后重试')
+			toast('消息设置响应异常，请稍后重试')
 			return
 		}
 		state.items = parsed
@@ -131,19 +190,70 @@ onPageShow(() => {
 </script>
 
 <style>
-.account-page { background-color: #FDF6F0; }
-/* 说明从卡片内移到卡片外，卡片只保留开关列表，避免标题、说明、列表三层文字挤在一起。 */
-.pref-intro { padding-left: 4px; padding-right: 4px; padding-bottom: 10px; font-size: 12px; line-height: 18px; color: #7A6C60; }
+/* 账户二级页公共骨架（页头返回键、标题、白卡片、flex:1 撑满高度）在本页显式导入；样式隔离下不自动继承其它页导入 */
+@import '../../styles/account.css';
+.pref-page { background-color: #FDF6F0; flex: 1; }
+.pref-content { padding-top: 8px; padding-bottom: 24px; }
+.pref-back-hover { background-color: #F7ECE3; }
+
+/* 状态卡居中留白略多，避免只有两行小字显得单薄 */
+.pref-state-card { padding-top: 24px; padding-bottom: 24px; padding-left: 20px; padding-right: 20px; align-items: center; }
+.pref-state-note { margin-top: 8px; font-size: 12px; color: #A2968B; }
+.pref-retry-btn { margin-top: 16px; width: 140px; align-self: center; }
+.pref-retry-hover { background-color: #C2410C; }
+
+/* 摘要横幅：浅桃底圆角卡，白底圆角图标衬托橙色铃铛，左文案右平衡留白 */
+.pref-summary {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	padding: 16px;
+	margin-bottom: 12px;
+	border-radius: 20px;
+	background-color: #FDE7DC;
+}
+.pref-summary-icon {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	width: 46px;
+	height: 46px;
+	border-radius: 16px;
+	background-color: #FFFFFF;
+}
+.pref-summary-image { width: 26px; height: 26px; }
+.pref-summary-copy { display: flex; flex-direction: column; flex: 1; min-width: 0; margin-left: 14px; }
+.pref-summary-title { font-size: 17px; line-height: 24px; font-weight: bold; color: #211C18; }
+.pref-summary-note { margin-top: 4px; font-size: 12px; line-height: 18px; color: #8C5A44; }
+
+/* 开关卡片：收紧上下内边距交给行自身控制，行间缩进分割线不穿过左侧图标列 */
+.pref-list-card { background-color: #FFFFFF; border-radius: 20px; padding-top: 2px; padding-bottom: 2px; padding-left: 14px; padding-right: 14px; }
+.pref-item { display: flex; flex-direction: column; }
+.pref-divider { height: 1px; margin-left: 56px; background-color: #F5EDE5; }
 .pref-row { display: flex; flex-direction: row; align-items: center; justify-content: space-between; padding-top: 14px; padding-bottom: 14px; }
-/* 行与行之间用细分割线，替代原先靠文字间距区分设置项。 */
-.pref-row-divided { border-top-width: 1px; border-top-style: solid; border-top-color: #F0E5DB; }
-.pref-copy { flex: 1; min-width: 0; margin-right: 12px; }
+.pref-row-hover { background-color: #FCF6F1; }
+.pref-row-saving { opacity: 0.6; }
+
+/* 分类图标底座：40px 圆角方块，按分类给柔和 pastel 底色，和白卡形成层次 */
+.pref-icon { display: flex; flex-direction: row; align-items: center; justify-content: center; flex-shrink: 0; width: 40px; height: 40px; border-radius: 13px; }
+.pref-icon-image { width: 23px; height: 23px; }
+.pref-icon-order { background-color: #FDE7DC; }
+.pref-icon-support { background-color: #E6F4EA; }
+.pref-icon-coupon { background-color: #FEF3C7; }
+.pref-icon-chat { background-color: #E3F0FF; }
+.pref-icon-review { background-color: #FCE7EE; }
+.pref-icon-default { background-color: #F3ECE6; }
+
+.pref-copy { display: flex; flex-direction: column; flex: 1; min-width: 0; margin-left: 12px; margin-right: 12px; }
 .pref-label { font-size: 15px; line-height: 22px; font-weight: bold; color: #211C18; }
-.pref-desc { margin-top: 3px; font-size: 12px; line-height: 18px; color: #7A6C60; }
-.pref-saving { margin-top: 3px; font-size: 11px; line-height: 16px; color: #C2410C; }
-.pref-toggle { display: flex; flex-direction: row; align-items: center; flex-shrink: 0; width: 46px; height: 26px; border-radius: 13px; padding: 2px; }
-.pref-toggle-on { background-color: #E4572E; justify-content: flex-end; }
-.pref-toggle-off { background-color: #E3D8CE; justify-content: flex-start; }
-.pref-knob { width: 22px; height: 22px; border-radius: 11px; background-color: #FFFFFF; }
-.pref-footnote { margin-top: 12px; padding-left: 4px; padding-right: 4px; font-size: 11px; line-height: 17px; color: #A2968B; }
+.pref-desc { margin-top: 3px; font-size: 12px; line-height: 18px; color: #8A7C70; }
+
+/* 开关：旋钮固定左侧 2px 起点，开启时 translateX(20px) 右移，过渡比 justify-content 切换更顺滑 */
+.pref-toggle { display: flex; flex-direction: row; align-items: center; flex-shrink: 0; width: 48px; height: 28px; border-radius: 14px; padding: 2px; transition-property: background-color; transition-duration: 0.2s; transition-timing-function: ease-out; }
+.pref-toggle-on { background-color: #E4572E; }
+.pref-toggle-off { background-color: #DDD2C8; }
+.pref-knob { width: 24px; height: 24px; border-radius: 12px; background-color: #FFFFFF; transform: translateX(0px); transition-property: transform; transition-duration: 0.2s; transition-timing-function: ease-out; }
+.pref-knob-on { transform: translateX(20px); }
 </style>

@@ -1,9 +1,9 @@
 <template>
 	<view class="page">
-		<!-- 状态栏底色与品牌区同色，避免顶部出现米色缝隙 -->
+		<!-- 状态栏占位保持页面底色，不改变系统状态栏样式 -->
 		<view class="statusfill" :style="'height:' + statusBarHeight + 'px'"></view>
         <scroll-view class="home-scroll" direction="vertical" :refresher-enabled="roleCode == 'CUSTOMER' && (refreshing || !loading)" :refresher-triggered="refreshing" refresher-background="#FDF6F0" @refresherrefresh="refreshPage" refresher-default-style="none" :refresher-threshold="72">
-		<!-- 品牌区：只保留一行品牌字与搜索入口，压缩首屏高度，把空间留给推荐和档口 -->
+		<!-- 品牌区：一行收纳品牌名、餐厅筛选与搜索图标，搜索只是跳转动作，用图标比伪输入框更符合直觉 -->
 		<view class="hero">
 			<view class="hero-shape hero-shape-1" :class="heroShapesEntered ? '' : 'hero-shape-1-pre'"></view>
 			<view class="hero-shape hero-shape-2" :class="heroShapesEntered ? '' : 'hero-shape-2-pre'"></view>
@@ -20,19 +20,15 @@
 						<text class="hero-picker-text" :max-lines="1">{{ selectedRestaurantName }}</text>
 						<text class="hero-picker-arrow" :class="pickerVisible ? 'hero-picker-arrow-open' : ''">⌄</text>
 					</view>
-				</view>
-				<!-- 菜品搜索入口：点击进入独立搜索页，仅学生角色可见 -->
-				<view
-					v-if="roleCode == 'CUSTOMER'"
-					class="search-entry"
-					:class="entered ? '' : 'search-entry-pre'"
-					hover-class="search-entry-hover"
-					@click="openSearch"
-				>
-					<view class="search-lens">
-						<view class="search-lens-handle"></view>
+					<!-- 搜索图标入口：点击直接跳转独立搜索页，不在首页模拟输入框，仅学生角色可见 -->
+					<view
+						v-if="roleCode == 'CUSTOMER'"
+						class="hero-search-btn"
+						hover-class="hero-search-btn-hover"
+						@click="openSearch"
+					>
+						<image class="hero-search-icon" src="/static/assistant/search.svg" mode="aspectFit"></image>
 					</view>
-					<text class="search-entry-text">搜索菜品、档口或餐厅</text>
 				</view>
 			</view>
 		</view>
@@ -53,46 +49,52 @@
 
         <!-- 推荐独立于目录加载；卡片只进入既有菜单，不直接加购或复用历史规格。 -->
         <view v-if="roleCode == 'CUSTOMER'" class="section">
-            <view class="section-head">
-                <text class="section-title">今天想吃什么</text>
-                <text class="section-count">{{ recommendationModeText() }}</text>
-            </view>
-            <view v-if="recommendationLoading && recommendationItems.length == 0" class="recommendation-state">
-                <text class="state-text">正在挑选推荐菜品…</text>
-            </view>
-            <view v-else-if="recommendationError.length > 0 && recommendationItems.length == 0" class="recommendation-state">
-                <text class="state-text">{{ recommendationError }}</text>
-            </view>
-            <view v-else-if="recommendationMode == 'FALLBACK' && recommendationItems.length == 0" class="recommendation-state">
-                <text class="state-text">推荐暂时不可用，请稍后再试</text>
-            </view>
-            <view v-else-if="recommendationItems.length == 0" class="recommendation-state">
-                <text class="state-text">当前餐厅范围暂无可推荐菜品</text>
-            </view>
-            <view v-else>
-                <text v-if="recommendationError.length > 0" class="recommendation-error">{{ recommendationError }}</text>
-                <!-- 图片 + 一行菜名 + 档口 + 价格；压缩到 166px 高，一屏可露出第三张卡提示横向可滑 -->
-                <scroll-view class="recommendation-scroll" direction="horizontal">
-                    <view class="recommendation-list" :style="'width: ' + (recommendationItems.length * 134) + 'px'">
-                        <view v-for="item in recommendationItems" :key="item.productId" class="recommendation-card" hover-class="recommendation-card-hover" @click="openRecommendation(item)">
-                            <view class="recommendation-image">
-                                <business-image :src="item.imageUrl" kind="product" :preview="false"></business-image>
-                                <!-- 推荐理由收敛为图片角标，避免在窄卡里再占一行正文 -->
-                                <view class="recommendation-reason">
-                                    <text class="recommendation-reason-text" :max-lines="1">{{ recommendationReason(item.reasonCode) }}</text>
-                                </view>
-                            </view>
-                            <view class="recommendation-body">
-                                <text class="recommendation-name" :max-lines="1">{{ item.productName }}</text>
-                                <text v-if="recommendationWindowName(item).length > 0" class="recommendation-window" :max-lines="1">{{ recommendationWindowName(item) }}</text>
-                                <view class="recommendation-price-row">
-                                    <text class="recommendation-price">¥{{ recommendationPrice(item) }}</text>
-                                    <text class="recommendation-arrow">›</text>
-                                </view>
-                            </view>
-                        </view>
+            <!-- 图例式边框（fieldset）：标题压在框的左上角，顶部框线从标题两侧穿过 -->
+            <view class="recommendation-panel">
+                <view class="recommendation-legend-row">
+                    <view class="recommendation-legend-line-short"></view>
+                    <text class="recommendation-legend">猜你想吃</text>
+                    <view class="recommendation-legend-line"></view>
+                </view>
+                <view class="recommendation-panel-body">
+                    <view v-if="recommendationLoading && recommendationItems.length == 0" class="recommendation-state">
+                        <text class="state-text">正在挑选推荐菜品…</text>
                     </view>
-                </scroll-view>
+                    <view v-else-if="recommendationError.length > 0 && recommendationItems.length == 0" class="recommendation-state">
+                        <text class="state-text">{{ recommendationError }}</text>
+                    </view>
+                    <view v-else-if="recommendationMode == 'FALLBACK' && recommendationItems.length == 0" class="recommendation-state">
+                        <text class="state-text">推荐暂时不可用，请稍后再试</text>
+                    </view>
+                    <view v-else-if="recommendationItems.length == 0" class="recommendation-state">
+                        <text class="state-text">当前餐厅范围暂无可推荐菜品</text>
+                    </view>
+                    <view v-else>
+                        <text v-if="recommendationError.length > 0" class="recommendation-error">{{ recommendationError }}</text>
+                        <!-- 图片 + 一行菜名 + 档口 + 价格；压缩到 166px 高，一屏可露出第三张卡提示横向可滑 -->
+                        <scroll-view class="recommendation-scroll" direction="horizontal">
+                            <view class="recommendation-list" :style="'width: ' + (recommendationItems.length * 134) + 'px'">
+                                <view v-for="item in recommendationItems" :key="item.productId" class="recommendation-card" hover-class="recommendation-card-hover" @click="openRecommendation(item)">
+                                    <view class="recommendation-image">
+                                        <business-image :src="item.imageUrl" kind="product" :preview="false"></business-image>
+                                        <!-- 推荐理由收敛为图片角标，避免在窄卡里再占一行正文 -->
+                                        <view class="recommendation-reason">
+                                            <text class="recommendation-reason-text" :max-lines="1">{{ recommendationReason(item.reasonCode) }}</text>
+                                        </view>
+                                    </view>
+                                    <view class="recommendation-body">
+                                        <text class="recommendation-name" :max-lines="1">{{ item.productName }}</text>
+                                        <text v-if="recommendationWindowName(item).length > 0" class="recommendation-window" :max-lines="1">{{ recommendationWindowName(item) }}</text>
+                                        <view class="recommendation-price-row">
+                                            <text class="recommendation-price">¥{{ recommendationPrice(item) }}</text>
+                                            <text class="recommendation-arrow">›</text>
+                                        </view>
+                                    </view>
+                                </view>
+                            </view>
+                        </scroll-view>
+                    </view>
+                </view>
             </view>
         </view>
 		<!-- 档口列表：区头先入场，卡片等数据到位后依次浮入 -->
@@ -159,6 +161,22 @@
                 <refresh-header :refreshing="refreshing" :current-refresh-time="currentRefreshTime"></refresh-header>
             </view>
         </scroll-view>
+		<!-- 食光机器人悬浮球入口：可拖动到屏幕任意位置，点击直接进对话页；弹层打开时隐藏防止浮在弹层上 -->
+		<view
+			v-if="roleCode == 'CUSTOMER' && !pickerVisible && !couponDialogVisible"
+			class="assistant-fab"
+			:class="fabDragging ? 'assistant-fab-dragging' : ''"
+			:style="fabStyle()"
+			hover-class="assistant-fab-hover"
+			@touchstart="onFabTouchStart"
+			@touchmove="onFabTouchMove"
+			@touchend="onFabTouchEnd"
+			@touchcancel="onFabTouchEnd"
+			@click="openAssistant"
+		>
+			<image class="assistant-fab-image" src="/static/assistant/robot.svg" mode="aspectFit"></image>
+			<view class="assistant-fab-dot"></view>
+		</view>
 		<!-- 餐厅选择面板：遮罩淡入，面板自底部上滑；食堂较多时面板内部纵向滚动，不影响页面本身 -->
 		<view
 			v-if="pickerVisible"
@@ -276,6 +294,14 @@ const ALL_RESTAURANTS: number = 0;
 /** 「全部餐厅」的展示名称。 */
 const ALL_RESTAURANTS_NAME: string = '全部餐厅';
 const initialMonthlyWindowSales: Array<MonthlyWindowSalesItem> = [];
+/** 食光机器人悬浮球尺寸与默认边距：默认停在右下角底部导航上方，拖动后保留用户位置。 */
+const FAB_SIZE = 56;
+const FAB_EDGE = 8;
+const FAB_DEFAULT_RIGHT = 16;
+const FAB_DEFAULT_BOTTOM = 88;
+const initialWindowInfo = uni.getWindowInfo();
+const initialWindowWidth = initialWindowInfo.windowWidth > 0 ? initialWindowInfo.windowWidth : 375;
+const initialWindowHeight = initialWindowInfo.windowHeight > 0 ? initialWindowInfo.windowHeight : 667;
 
 // 档口列表与可见档口共用同一份空数组，避免先渲染时出现 undefined。
 const initialEmptyWindows: Array<WindowItem> = [];
@@ -352,10 +378,16 @@ const state = reactive({ refreshing: false, currentRefreshTime: '',
     couponDialogReady: false,
     couponItems: [] as Array<CustomerCoupon>,
     couponClaiming: false,
-    couponMessage: '' })
+    couponMessage: '',
+    // 悬浮球位置与拖动状态；窗口尺寸用于把拖动范围约束在屏幕内。
+    windowWidth: initialWindowWidth,
+    windowHeight: initialWindowHeight,
+    fabX: initialWindowWidth - FAB_DEFAULT_RIGHT - FAB_SIZE,
+    fabY: initialWindowHeight - FAB_DEFAULT_BOTTOM - FAB_SIZE,
+    fabDragging: false })
 
 // 首页模板直接读取推荐模式与筛选结果，因此一并暴露为响应式引用，避免运行时找不到变量。
-const { refreshing, currentRefreshTime, statusBarHeight, roleCode, recommendationItems, recommendationLoading, recommendationError, recommendationMode, windows, windowRatings, visibleWindows, restaurants, selectedRestaurantId, selectedRestaurantName, loading, loadError, entered, heroShapesEntered, listReady, pickerVisible, pickerReady, announcementTitle, announcementContent, announcementPublishedAt, announcementVisible, announcementSheetVisible, announcementSheetReady, couponDialogVisible, couponDialogReady, couponItems, couponClaiming, couponMessage } = toRefs(state)
+const { refreshing, currentRefreshTime, statusBarHeight, roleCode, recommendationItems, recommendationLoading, recommendationError, recommendationMode, windows, windowRatings, visibleWindows, restaurants, selectedRestaurantId, selectedRestaurantName, loading, loadError, entered, heroShapesEntered, listReady, pickerVisible, pickerReady, announcementTitle, announcementContent, announcementPublishedAt, announcementVisible, announcementSheetVisible, announcementSheetReady, couponDialogVisible, couponDialogReady, couponItems, couponClaiming, couponMessage, fabDragging } = toRefs(state)
 
 function refreshPage() {
     if (state.refreshing || state.loading || state.pickerVisible || state.roleCode != 'CUSTOMER')
@@ -718,13 +750,13 @@ function loadRecommendations(): void {
     });
 }
 
-/** 降级或新用户结果使用热门口径；未知模式不推测为个性化。 */
+/** 降级或新用户结果使用热门口径；未知模式不推测为个性化，标题区不再展示模式文案。 */
 function recommendationModeText(): string {
     if (state.recommendationLoading) return '正在更新';
     if (state.recommendationMode == 'PERSONALIZED') return '猜你喜欢';
     if (state.recommendationMode == 'COLD_START') return '热门与发现';
     if (state.recommendationMode == 'FALLBACK') return '暂不可用';
-    return '精选菜品';
+    return '';
 }
 
 /** 仅将约定的理由代码转成短文案，未知值显示中性描述而不透传内部代码。 */
@@ -1028,8 +1060,97 @@ function openWindow(item: WindowItem) {
 }
 
 function openSearch() {
-    // 进入菜品搜索页，由搜索页负责关键词查询与分页。
+    // 搜索图标只是页面跳转动作：进入菜品搜索页，由搜索页负责关键词输入、查询与分页。
+    if (state.roleCode != 'CUSTOMER') return;
     uni.navigateTo({ url: '/pages/search/search' });
+}
+
+/**
+ * 打开「食光机器人」对话页。
+ *
+ * <p>入口只对 CUSTOMER 展示并在此二次校验角色与登录态，遵守 uni-app 只承载学生角色的边界；
+ * 不预设场景参数，场景统一由学生在对话框内切换，避免入口与场景列表两处维护。</p>
+ */
+function openAssistant(): void {
+    // 刚结束拖动时浏览器可能补发 click，先吞掉这一次，避免拖动后误进对话页。
+    if (fabSuppressClick) { fabSuppressClick = false; return; }
+    if (state.roleCode != 'CUSTOMER' || !isLoggedIn()) return;
+    uni.navigateTo({ url: '/pages/assistant/chat' });
+}
+
+/** 悬浮球拖动状态：按下点与起始坐标；位移超过阈值才算拖动，避免轻点被误判。 */
+let fabTouchStartX = 0;
+let fabTouchStartY = 0;
+let fabOriginX = 0;
+let fabOriginY = 0;
+let fabTouching = false;
+let fabMoved = false;
+let fabUserMoved = false;
+let fabSuppressClick = false;
+let fabSuppressTimer = 0;
+
+/** 把悬浮球横向限制在屏幕内，边缘留出最小呼吸距离。 */
+function clampFabX(value: number): number {
+    const max = state.windowWidth - FAB_SIZE - FAB_EDGE;
+    return Math.max(FAB_EDGE, Math.min(value, max > FAB_EDGE ? max : FAB_EDGE));
+}
+
+/** 把悬浮球纵向限制在页面可见范围内，顶部和底部都不超出屏幕。 */
+function clampFabY(value: number): number {
+    const max = state.windowHeight - FAB_SIZE - FAB_EDGE;
+    return Math.max(FAB_EDGE, Math.min(value, max > FAB_EDGE ? max : FAB_EDGE));
+}
+
+/** 悬浮球内联定位：用 left/top 代替固定 right/bottom，拖动时才能平滑跟随手指。 */
+function fabStyle(): string {
+    return 'left:' + state.fabX + 'px;top:' + state.fabY + 'px';
+}
+
+/** 页面显示或首帧完成后同步窗口尺寸；用户还没拖动过时回到默认右下角位置。 */
+function syncFabViewport(): void {
+    const info = uni.getWindowInfo();
+    state.windowWidth = info.windowWidth > 0 ? info.windowWidth : 375;
+    state.windowHeight = info.windowHeight > 0 ? info.windowHeight : 667;
+    if (!fabUserMoved) {
+        state.fabX = state.windowWidth - FAB_DEFAULT_RIGHT - FAB_SIZE;
+        state.fabY = state.windowHeight - FAB_DEFAULT_BOTTOM - FAB_SIZE;
+    }
+    state.fabX = clampFabX(state.fabX);
+    state.fabY = clampFabY(state.fabY);
+}
+
+function onFabTouchStart(event: UniTouchEvent): void {
+    if (event.touches.length == 0) return;
+    const touch = event.touches[0];
+    fabTouchStartX = touch.clientX;
+    fabTouchStartY = touch.clientY;
+    fabOriginX = state.fabX;
+    fabOriginY = state.fabY;
+    fabTouching = true;
+    fabMoved = false;
+    state.fabDragging = true;
+}
+
+function onFabTouchMove(event: UniTouchEvent): void {
+    if (!fabTouching || event.touches.length == 0) return;
+    const touch = event.touches[0];
+    const dx = touch.clientX - fabTouchStartX;
+    const dy = touch.clientY - fabTouchStartY;
+    if (!fabMoved && (Math.abs(dx) > 5 || Math.abs(dy) > 5)) fabMoved = true;
+    if (!fabMoved) return;
+    state.fabX = clampFabX(fabOriginX + dx);
+    state.fabY = clampFabY(fabOriginY + dy);
+}
+
+function onFabTouchEnd(): void {
+    if (!fabTouching) return;
+    fabTouching = false;
+    state.fabDragging = false;
+    if (!fabMoved) return;
+    fabUserMoved = true;
+    fabSuppressClick = true;
+    if (fabSuppressTimer > 0) clearTimeout(fabSuppressTimer);
+    fabSuppressTimer = setTimeout(() => { fabSuppressTimer = 0; fabSuppressClick = false; }, 320);
 }
 
 /** 拨打餐厅电话；号码为空时不触发系统拨号。 */
@@ -1131,6 +1252,10 @@ onPageHide(() => {
     state.pickerVisible = false;
     state.pickerReady = false;
     stopHeroShapes();
+    if (fabSuppressTimer > 0) { clearTimeout(fabSuppressTimer); fabSuppressTimer = 0; }
+    fabSuppressClick = false;
+    fabTouching = false;
+    state.fabDragging = false;
 });
 onUnload(() => {
     homeVisible = false;
@@ -1152,6 +1277,7 @@ onPageShow(() => {
     // 状态栏高度取不到时用 24px 兜底，避免顶部内容被系统栏遮挡。
     const info = uni.getWindowInfo();
     state.statusBarHeight = info.statusBarHeight > 0 ? info.statusBarHeight : 24;
+    syncFabViewport();
     // 令牌被清空（如退出登录）时不允许停留在本页。
     if (!isLoggedIn()) {
         clearRecommendations();
@@ -1167,6 +1293,7 @@ onReady(() => {
     // 页面渲染完成后窗口信息才准确（app-android 尤其如此），此处再同步一次状态栏高度。
     const readyInfo = uni.getWindowInfo();
     state.statusBarHeight = readyInfo.statusBarHeight > 0 ? readyInfo.statusBarHeight : 24;
+    syncFabViewport();
     // 首帧绘制完成后再切到「已入场」状态，属性变化才会驱动入场过渡动画。
     setTimeout(() => {
         state.entered = true;
@@ -1182,17 +1309,17 @@ onReady(() => {
 
 	/* ---------- 品牌区 ---------- */
 
-	/* 状态栏底色：与品牌区同色，让头部整块连贯 */
+	/* 状态栏占位只承接页面底色，不改变系统状态栏样式；橙色从品牌区开始 */
 	.statusfill {
-		background-color: #E4572E;
+		background-color: #FDF6F0;
 	}
 
-	/* 品牌区压缩为「一行品牌字 + 一行搜索」，底边圆角让橙色块像一张盖在页面上的封头 */
+	/* 品牌区压缩为一行品牌字与图标操作，底边圆角让橙色块像一张盖在页面上的封头 */
 	.hero {
 		position: relative;
 		background-color: #E4572E;
-		padding-top: 8px;
-		padding-bottom: 16px;
+		padding-top: 10px;
+		padding-bottom: 18px;
 		border-bottom-left-radius: 24px;
 		border-bottom-right-radius: 24px;
 		overflow: hidden;
@@ -1223,12 +1350,12 @@ onReady(() => {
 		transform: scale(0.5);
 	}
 
-	/* 琥珀色实心小圆作为点睛，避免整块纯橙过于单调 */
+	/* 琥珀色实心小圆放在品牌名右上方作点缀，避开右侧餐厅胶囊与搜索图标按钮 */
 	.hero-shape-2 {
 		width: 22px;
 		height: 22px;
-		right: 104px;
-		top: 14px;
+		left: 120px;
+		top: 10px;
 		background-color: #F2A93B;
 		opacity: 1;
 		transform: scale(1);
@@ -1262,7 +1389,7 @@ onReady(() => {
 		transform: translateY(12px);
 	}
 
-	/* 品牌字：首页唯一保留的标题，占满左侧把筛选胶囊推到右边 */
+	/* 品牌字：首页唯一保留的标题，占满左侧把筛选胶囊与搜索图标推到右边 */
 	.hero-brand {
 		flex: 1;
 		font-size: 18px;
@@ -1271,60 +1398,74 @@ onReady(() => {
 		letter-spacing: 2px;
 	}
 
-	/* 搜索入口：白底圆角块压在橙色封头上 */
-	.search-entry {
+	/* 搜索图标按钮：与右侧餐厅胶囊同高、同半透明白底，形成一对玻璃质感操作钮 */
+	.hero-search-btn {
+		flex-shrink: 0;
+		display: flex;
 		flex-direction: row;
 		align-items: center;
-		margin-top: 12px;
-		height: 40px;
-		padding-left: 14px;
-		padding-right: 14px;
-		border-radius: 14px;
-		background-color: #FFFFFF;
-		opacity: 1;
-		transform: translateY(0);
-		transition-property: opacity, transform;
-		transition-duration: 0.5s;
-		transition-timing-function: ease-out;
-		transition-delay: 0.20s;
-	}
-
-	.search-entry-pre {
-		opacity: 0;
-		transform: translateY(14px);
-	}
-
-	.search-entry-hover {
-		background-color: #FDF0E8;
-	}
-
-	/* 放大镜：圆形镜片 + 右下角斜向手柄，用两个方块拼出来 */
-	.search-lens {
-		position: relative;
-		flex-shrink: 0;
-		width: 12px;
-		height: 12px;
+		justify-content: center;
+		width: 32px;
+		height: 30px;
+		margin-left: 8px;
 		border-radius: 999px;
+		background-color: rgba(255, 255, 255, 0.22);
+	}
+
+	.hero-search-btn-hover {
+		background-color: rgba(255, 255, 255, 0.42);
+	}
+
+	/* 搜索图标：白色放大镜 SVG，随按钮胶囊居中，避免原生端 CSS 拼装手柄不显示 */
+	.hero-search-icon {
+		width: 17px;
+		height: 17px;
+	}
+
+	/* 食光机器人悬浮球：白底圆球 + 柿子橙描边与暖色软阴影，位置由拖动坐标控制，不随滚动移动 */
+	.assistant-fab {
+		position: fixed;
+		z-index: 30;
+		display: flex;
+		flex-direction: row;
+		align-items: center;
+		justify-content: center;
+		width: 56px;
+		height: 56px;
+		border-radius: 999px;
+		background-color: #FFFFFF;
+		border-width: 1px;
+		border-style: solid;
+		border-color: #F3B596;
+		box-shadow: 0 6px 18px rgba(228, 87, 46, 0.22);
+	}
+
+	.assistant-fab-dragging {
+		opacity: 0.92;
+	}
+
+	.assistant-fab-hover {
+		background-color: #FDF0E8;
+		transform: scale(0.92);
+	}
+
+	.assistant-fab-image {
+		width: 36px;
+		height: 36px;
+	}
+
+	/* 右上角品牌橙小圆点：提示这是一个可点的活跃助手入口 */
+	.assistant-fab-dot {
+		position: absolute;
+		top: -1px;
+		right: -1px;
+		width: 13px;
+		height: 13px;
+		border-radius: 999px;
+		background-color: #E4572E;
 		border-width: 2px;
 		border-style: solid;
-		border-color: #E4572E;
-	}
-
-	.search-lens-handle {
-		position: absolute;
-		right: -5px;
-		bottom: -1px;
-		width: 6px;
-		height: 2px;
-		background-color: #E4572E;
-		transform: rotate(45deg);
-	}
-
-	.search-entry-text {
-		flex: 1;
-		margin-left: 10px;
-		font-size: 13px;
-		color: #A2968B;
+		border-color: #FFFFFF;
 	}
 
 	/* ---------- 餐厅筛选入口 ---------- */
@@ -1467,8 +1608,55 @@ onReady(() => {
 		margin-top: 12px;
 	}
 
+	/* 推荐区图例式边框（fieldset）：标题在框左上角，顶部框线从标题两侧穿过 */
+	.recommendation-panel {
+		margin-top: 6px;
+		border-left-width: 1px;
+		border-left-style: solid;
+		border-left-color: #EADCCF;
+		border-right-width: 1px;
+		border-right-style: solid;
+		border-right-color: #EADCCF;
+		border-bottom-width: 1px;
+		border-bottom-style: solid;
+		border-bottom-color: #EADCCF;
+		border-top-left-radius: 18px;
+		border-top-right-radius: 18px;
+		border-bottom-left-radius: 18px;
+		border-bottom-right-radius: 18px;
+		background-color: #FFFFFF;
+	}
+	.recommendation-legend-row {
+		flex-direction: row;
+		align-items: center;
+		height: 22px;
+	}
+	.recommendation-legend-line-short {
+		width: 16px;
+		height: 1px;
+		background-color: #EADCCF;
+	}
+	.recommendation-legend {
+		padding-left: 6px;
+		padding-right: 6px;
+		font-size: 14px;
+		line-height: 20px;
+		font-weight: bold;
+		color: #C2410C;
+		letter-spacing: 1px;
+	}
+	.recommendation-legend-line {
+		flex: 1;
+		height: 1px;
+		background-color: #EADCCF;
+	}
+	.recommendation-panel-body {
+		padding-left: 12px;
+		padding-right: 12px;
+		padding-bottom: 12px;
+	}
 	/* 推荐横向浏览：124px 窄卡只留图片、菜名、档口和价格，十条推荐不再挤占整屏 */
-	.recommendation-scroll { width: 100%; height: 180px; margin-top: 12px; }
+	.recommendation-scroll { width: 100%; height: 180px; margin-top: 10px; }
 	.recommendation-list { flex-direction: row; }
 	.recommendation-card {
 		width: 124px;
@@ -1907,8 +2095,9 @@ onReady(() => {
     /* #ifdef WEB */
     .page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
     .hero-body { display: flex; flex-direction: column; }
-    .hero-top, .search-entry, .hero-picker, .stall-line, .recommendation-list, .recommendation-price-row, .sheet-item, .announcement-bar { display: flex; flex-direction: row; }
+    .hero-top, .hero-picker, .stall-line, .recommendation-legend-row, .recommendation-list, .recommendation-price-row, .sheet-item, .announcement-bar { display: flex; flex-direction: row; }
     .hero-picker { align-items: center; }
+    .recommendation-legend-row { align-items: center; }
     .announcement-bar { align-items: center; }
     .recommendation-card, .recommendation-body, .sheet-item-body, .announcement-head { display: flex; flex-direction: column; }
     .recommendation-name, .recommendation-window, .stall-name, .stall-meta, .hero-picker-text, .announcement-text { white-space: nowrap; overflow: hidden; }

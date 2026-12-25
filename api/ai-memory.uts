@@ -4,12 +4,12 @@ import { jsonArray, jsonNumber, jsonString } from '../common/json.uts'
 /**
  * 学生本人可见的长期偏好记忆条目。
  *
- * <p>只保留页面展示与删除所需字段（主键、正文、到期时间），不接触向量主键、哈希等后端内部字段。</p>
+ * <p>只保留页面展示与删除所需字段（主键、正文），不接触向量主键、哈希等后端内部字段。
+ * 偏好统一永久保存，不存在过期时间字段。</p>
  */
 export type AiMemoryItem = {
     id: number,
-    content: string,
-    expiresAt: string
+    content: string
 }
 
 /**
@@ -21,7 +21,7 @@ export type AiMemoryItem = {
 export const AI_MEMORY_DISABLED_CODE: string = 'AI_503_11'
 
 /**
- * 查询本人未过期的长期偏好列表。
+ * 查询本人已保存的长期偏好列表（统一永久保存，不按时间过滤）。
  *
  * <p>失败不抛异常，由页面根据 {@link HttpResult.ok} 区分展示空态或重试态。</p>
  */
@@ -48,8 +48,7 @@ export function parseAiMemories(result: HttpResult): Array<AiMemoryItem> | null 
         if (id <= 0 || content.length == 0) continue
         list.push({
             id: id,
-            content: content,
-            expiresAt: jsonString(raw, 'expiresAt') ?? ''
+            content: content
         })
     }
     return list
@@ -58,7 +57,7 @@ export function parseAiMemories(result: HttpResult): Array<AiMemoryItem> | null 
 /**
  * 学生在偏好设置页主动新增一条偏好（对应后端 USER_STATEMENT 显式来源，不走模型自动推断）。
  *
- * <p>重复内容后端按哈希幂等返回已有条目且不延长 90 天 TTL；含手机号、地址、金额或指令性语句时
+ * <p>偏好统一永久保存，重复内容后端按哈希幂等返回已有条目；含手机号、地址、金额或指令性语句时
  * 后端返回 AI_400_05，页面直接展示 result.message。</p>
  */
 export function addAiMemory(content: string): Promise<HttpResult> {

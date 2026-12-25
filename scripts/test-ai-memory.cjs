@@ -72,16 +72,22 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
     await api.clearAllAiMemories();
     assert.deepEqual(httpCalls[3], ['DELETE', '/ai/memory', true]);
 
-    // 2. 列表解析：成功取 data 数组，缺字段跳过，失败返回 null（不误判为空列表）
+    // 2. 列表解析：成功取 data 数组，缺字段跳过，失败返回 null（不误判为空列表）；偏好统一永久保存，无过期时间字段
     nextHttpResult = {
         ok: true, message: '', code: 'COMMON_000', statusCode: 200,
-        data: { code: 'COMMON_000', message: '操作成功', data: [{ id: 1, content: '不吃香菜', expiresAt: '2027-03-25T10:00:00' }, { id: 0 }] }
+        data: { code: 'COMMON_000', message: '操作成功', data: [{ id: 1, content: '不吃香菜' }, { id: 0 }] }
     };
     const parsed = api.parseAiMemories(nextHttpResult);
     assert.equal(parsed.length, 1);
     assert.equal(parsed[0].content, '不吃香菜');
+    assert.equal(parsed[0].expiresAt, undefined, '偏好条目不应再携带过期时间');
     nextHttpResult = { ok: false, message: '服务异常', code: 'COMMON_503', data: null, statusCode: 503 };
     assert.equal(api.parseAiMemories(nextHttpResult), null);
+
+    // 2b. 偏好页文案：统一永久保存，不再展示有效期
+    const memorySource = fs.readFileSync('pages/assistant/memory.uvue', 'utf8');
+    assert.ok(memorySource.includes('长期有效'), '偏好条目应明确展示长期有效');
+    assert.ok(!memorySource.includes('有效期至') && !memorySource.includes('formatDate'), '偏好页不应再出现到期时间文案');
 
     // 3. 页面交互：加载 → 灰度未开放降级 → 新增成功 → 单删 → 清空全部
     const pageModule = loadSetup(extractSetup('pages/assistant/memory.uvue'), (name) => {
@@ -90,13 +96,12 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
         throw new Error('unresolved page import: ' + name);
     });
 
-    let serverList = [{ id: 1, content: '不吃香菜', expiresAt: '2027-03-25T10:00:00' }];
+    let serverList = [{ id: 1, content: '不吃香菜' }];
     nextHttpResult = { ok: true, message: '', code: 'COMMON_000', data: { code: 'COMMON_000', message: '', data: serverList }, statusCode: 200 };
     const vm = pageModule.create();
     await vm.$hooks.onLoad();
     assert.equal(vm.items.length, 1);
     assert.equal(vm.unavailable, false);
-    assert.equal(vm.formatDate('2027-03-25T10:00:00'), '2027-03-25');
 
     // 白名单/开关未开启（AI_503_11）：新增切换未开放态，已有列表仍保留可删
     nextHttpResult = { ok: false, message: 'AI 长期记忆功能未开启', code: 'AI_503_11', data: null, statusCode: 503 };
@@ -110,7 +115,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
     await vm.$hooks.onLoad();
     serverList = [];
     nextHttpResult = { ok: true, message: '', code: 'COMMON_000', data: { code: 'COMMON_000', message: '', data: [] }, statusCode: 200 };
-    vm.removeItem({ id: 1, content: '不吃香菜', expiresAt: '2027-03-25T10:00:00' });
+    vm.removeItem({ id: 1, content: '不吃香菜' });
     await flush();
     assert.equal(vm.items.length, 0);
 

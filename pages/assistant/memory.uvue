@@ -33,7 +33,7 @@
                 <view v-for="item in items" :key="item.id" class="memory-card memory-item">
                     <text class="memory-item-text">{{ item.content }}</text>
                     <view class="memory-item-footer">
-                        <text class="memory-expire">{{ item.expiresAt.length >= 10 ? '有效期至 ' + formatDate(item.expiresAt) : '' }}</text>
+                        <text class="memory-expire">长期有效</text>
                         <text class="memory-delete" :class="busy ? 'disabled' : ''" @click="removeItem(item)">删除</text>
                     </view>
                 </view>
@@ -61,11 +61,6 @@ const errorText = ref('')
 const unavailable = ref(false)
 
 function goBack(): void { uni.navigateBack() }
-
-/** 到期时间只展示 yyyy-MM-dd，隐藏时分秒降低干扰。 */
-function formatDate(value: string): string {
-    return value.length >= 10 ? value.substring(0, 10) : value
-}
 
 /** 列表、删除与清空的并发状态，避免重复点击触发重复请求或乱序覆盖本地状态。 */
 const busy = computed((): boolean => adding.value || clearing.value)
